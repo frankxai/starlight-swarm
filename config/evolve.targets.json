@@ -1,0 +1,26 @@
+{
+  "$comment": "Public example targets for `starlight-queen evolve`. Real targets (private repos, standing founder decisions) go in config/evolve.targets.local.json, which is gitignored and read first; or pass --targets / STARLIGHT_EVOLVE_TARGETS. Repos and doors are read, never written. A decision is a standing founder question copied with its source; the source wins.",
+  "staleDays": 7,
+  "defaultBudget": 10,
+  "commerce": {
+    "rail": "polar"
+  },
+  "repos": [
+    {
+      "repo": "frankxai/starlight-swarm"
+    }
+  ],
+  "doors": [
+    "https://starlightintelligence.ai/signal",
+    "https://frankx.ai/"
+  ],
+  "decisions": [
+    {
+      "id": "example-decision",
+      "question": "Which one product do agents drive buyers to first?",
+      "unlocks": "Every demand move points at one checkout instead of several.",
+      "impact": 4,
+      "source": "example; replace with where your decisions are recorded"
+    }
+  ]
+}

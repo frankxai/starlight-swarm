@@ -79,6 +79,27 @@ This hardens the model; it does **not** make the swarm autonomously act.
 
 ---
 
+## God mode: `starlight-queen evolve`
+
+One read-only command measures the estate and ranks what to do next:
+
+```bash
+GITHUB_TOKEN=... POLAR_ACCESS_TOKEN=... npm run queen -- evolve
+```
+
+It reads the pull-request queue of every target repo, the live
+products and orders on the commerce rail, and the HTTP status of each demand door, then
+ranks moves with revenue weighted first (`revenue 3 · demand 2.5 · measurement 2 ·
+convergence 1.5 · leverage 1`). A signal it cannot read is never scored healthy: it
+becomes a measurement move. Founder decisions are listed apart from agent moves and
+never dispatched. `--save-signals` writes the measured input so a run can be replayed
+with `--signals`. In Claude Code, `/starlight-queen` drives it end to end (measure,
+rank, decide, dispatch a checked Brief to a draft PR).
+
+Targets come from `config/evolve.targets.local.json` when it exists (gitignored: it names
+private repos and standing founder decisions), else from the public example in
+`config/evolve.targets.json`. `--targets` or `STARLIGHT_EVOLVE_TARGETS` override both.
+
 ## Governed team runtime planner
 
 The accepted durable execution rule uses Cloudflare Workflows for agent-centric
