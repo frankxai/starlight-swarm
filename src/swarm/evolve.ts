@@ -426,16 +426,19 @@ export async function collectPolar(target: EvolveTargets['commerce'], env: Colle
   const org = target.organizationId ? `&organization_id=${encodeURIComponent(target.organizationId)}` : '';
   const t = env.timeoutMs ?? 15_000;
   try {
-    const products = await getJson(f, `https://api.polar.sh/v1/products/?is_archived=false&limit=1${org}`, headers, t);
-    const orders = await getJson(f, `https://api.polar.sh/v1/orders/?limit=100${org}`, headers, t);
+    // Live = unarchived and released (public or private link). Draft products are not purchasable.
+    const products = await getJson(f, `https://api.polar.sh/v1/products/?is_archived=false&visibility=public&visibility=private&limit=1${org}`, headers, t);
+    // A buyer is a completed payment: pending, draft, void and fully refunded orders are not purchases.
+    const orders = await getJson(f, `https://api.polar.sh/v1/orders/?status=paid&status=partially_refunded&limit=100${org}`, headers, t);
     if (products.status !== 200 || orders.status !== 200) return { status: 'unknown', reason: `Polar answered ${products.status}/${orders.status}`, source };
     const pb = products.body as { pagination?: { total_count?: number } };
-    const ob = orders.body as { items?: { net_amount?: number; currency?: string }[]; pagination?: { total_count?: number } };
+    const ob = orders.body as { items?: { net_amount?: number; refunded_amount?: number; currency?: string }[]; pagination?: { total_count?: number } };
     const liveProducts = pb.pagination?.total_count;
     const orderCount = ob.pagination?.total_count;
     if (typeof liveProducts !== 'number' || typeof orderCount !== 'number') return { status: 'unknown', reason: 'Polar response had no pagination counts', source };
     const items = ob.items ?? [];
-    const netMinor = items.reduce((sum, o) => sum + (Number.isFinite(o.net_amount) ? (o.net_amount as number) : 0), 0);
+    const fin = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+    const netMinor = items.reduce((sum, o) => sum + Math.max(0, fin(o.net_amount) - fin(o.refunded_amount)), 0);
     return { status: 'known', value: { rail: 'Polar', liveProducts, orders: orderCount, netMinor, currency: items[0]?.currency ?? 'usd' }, source };
   } catch (e) {
     return { status: 'unknown', reason: `cannot reach Polar: ${(e as Error).message}`, source };

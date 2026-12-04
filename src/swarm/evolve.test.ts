@@ -166,3 +166,24 @@ test('CLI evolve creates the parent directory for --save-signals', async () => {
   assert.equal(await main(['evolve', '--signals', good, '--save-signals', target], io), 0);
   assert.ok(existsSync(target));
 });
+
+test('collectPolar counts only released products and completed payments', async () => {
+  const urls: string[] = [];
+  const f = (async (u: string) => {
+    urls.push(String(u));
+    const body = String(u).includes('/orders/')
+      ? { items: [{ net_amount: 6700, refunded_amount: 1000, currency: 'usd' }], pagination: { total_count: 1 } }
+      : { items: [], pagination: { total_count: 5 } };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as unknown as typeof fetch;
+  const p = await collectPolar({ rail: 'polar' }, { polarToken: 't', fetch: f });
+  const products = urls.find((u) => u.includes('/products/')) ?? '';
+  const orders = urls.find((u) => u.includes('/orders/')) ?? '';
+  assert.match(products, /visibility=public/);
+  assert.match(products, /visibility=private/);
+  assert.doesNotMatch(products, /visibility=draft/);
+  assert.match(orders, /status=paid/);
+  assert.doesNotMatch(orders, /status=(pending|draft|void)/);
+  assert.equal(p.status, 'known');
+  if (p.status === 'known') assert.deepEqual([p.value.liveProducts, p.value.orders, p.value.netMinor], [5, 1, 5700]);
+});
