@@ -436,10 +436,22 @@ export async function collectPolar(target: EvolveTargets['commerce'], env: Colle
     const liveProducts = pb.pagination?.total_count;
     const orderCount = ob.pagination?.total_count;
     if (typeof liveProducts !== 'number' || typeof orderCount !== 'number') return { status: 'unknown', reason: 'Polar response had no pagination counts', source };
-    const items = ob.items ?? [];
+    // Revenue must cover every paid order, so page until the total is reached; a capped or short read is unknown, not a smaller number.
+    const items = [...(ob.items ?? [])];
+    for (let page = 2; items.length < orderCount && page <= MAX_PR_PAGES; page++) {
+      const next = await getJson(f, `https://api.polar.sh/v1/orders/?status=paid&status=partially_refunded&limit=100&page=${page}${org}`, headers, t);
+      if (next.status !== 200) return { status: 'unknown', reason: `Polar answered ${next.status} on orders page ${page}`, source };
+      const more = (next.body as typeof ob).items ?? [];
+      if (more.length === 0) break;
+      items.push(...more);
+    }
+    if (items.length < orderCount) return { status: 'unknown', reason: `read ${items.length} of ${orderCount} paid orders; revenue would be truncated`, source };
+    // Minor units of different currencies cannot be added; report unknown rather than a mislabelled total.
+    const currencies = [...new Set(items.map((o) => (o.currency ?? '').toLowerCase()).filter(Boolean))];
+    if (currencies.length > 1) return { status: 'unknown', reason: `paid orders span currencies ${currencies.join(', ')}; no single revenue total`, source };
     const fin = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
     const netMinor = items.reduce((sum, o) => sum + Math.max(0, fin(o.net_amount) - fin(o.refunded_amount)), 0);
-    return { status: 'known', value: { rail: 'Polar', liveProducts, orders: orderCount, netMinor, currency: items[0]?.currency ?? 'usd' }, source };
+    return { status: 'known', value: { rail: 'Polar', liveProducts, orders: orderCount, netMinor, currency: currencies[0] ?? 'usd' }, source };
   } catch (e) {
     return { status: 'unknown', reason: `cannot reach Polar: ${(e as Error).message}`, source };
   }

@@ -115,7 +115,10 @@ test('collectDoor reports real status and treats no answer as unknown', async ()
 
 test('collectPolar needs a token and reads counts', async () => {
   assert.equal((await collectPolar({ rail: 'polar' }, {})).status, 'unknown');
-  const p = await collectPolar({ rail: 'polar' }, { polarToken: 't', fetch: fakeFetch(200, { items: [], pagination: { total_count: 8 } }) });
+  const routed = (async (u: string) => new Response(JSON.stringify(
+    String(u).includes('/orders/') ? { items: [], pagination: { total_count: 0 } } : { items: [], pagination: { total_count: 8 } },
+  ), { status: 200, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
+  const p = await collectPolar({ rail: 'polar' }, { polarToken: 't', fetch: routed });
   assert.equal(p.status, 'known');
   if (p.status === 'known') assert.equal(p.value.liveProducts, 8);
   assert.equal((await collectPolar({ rail: 'polar' }, { polarToken: 't', fetch: fakeFetch(401, {}) })).status, 'unknown');
@@ -186,4 +189,17 @@ test('collectPolar counts only released products and completed payments', async 
   assert.doesNotMatch(orders, /status=(pending|draft|void)/);
   assert.equal(p.status, 'known');
   if (p.status === 'known') assert.deepEqual([p.value.liveProducts, p.value.orders, p.value.netMinor], [5, 1, 5700]);
+});
+
+test('collectPolar refuses a revenue total across currencies or a truncated order read', async () => {
+  const polarFetch = (orders: unknown) => (async (u: string) => new Response(JSON.stringify(
+    String(u).includes('/orders/') ? orders : { items: [], pagination: { total_count: 5 } },
+  ), { status: 200, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
+  const mixed = await collectPolar({ rail: 'polar' }, { polarToken: 't', fetch: polarFetch({ items: [{ net_amount: 100, currency: 'usd' }, { net_amount: 100, currency: 'eur' }], pagination: { total_count: 2 } }) });
+  assert.equal(mixed.status, 'unknown');
+  if (mixed.status === 'unknown') assert.match(mixed.reason, /currencies/);
+  // every page returns the same 1 item while 5000 are claimed: the cap stops it and it reports unknown
+  const short = await collectPolar({ rail: 'polar' }, { polarToken: 't', fetch: polarFetch({ items: [{ net_amount: 100, currency: 'usd' }], pagination: { total_count: 5000 } }) });
+  assert.equal(short.status, 'unknown');
+  if (short.status === 'unknown') assert.match(short.reason, /truncated/);
 });
