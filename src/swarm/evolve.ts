@@ -62,7 +62,7 @@ export interface OpenDecision {
   unlocks: string;
   /** 1–5: how much business value waits on it. */
   impact: number;
-  /** Where the decision is recorded, e.g. "starlight-estate TRUTH.md §6.15". */
+  /** Where the decision is recorded, e.g. "decisions log §3". */
   source: string;
 }
 

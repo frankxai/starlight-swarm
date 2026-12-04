@@ -29,7 +29,7 @@ export const CLI_NAME = 'starlight-queen';
 
 const HELP = `${CLI_NAME} — Starlight Queen kernel (open, MIT). Verifies, routes, classifies, ranks. Runs nothing.
 
-  ${CLI_NAME} evolve [--targets f] [--signals f] [--save-signals f] [--json] [--top n]
+  ${CLI_NAME} evolve [--targets f (default config/evolve.targets.local.json, else the public example)] [--signals f] [--save-signals f] [--json] [--top n]
                                                read the estate (PR load, commerce, demand doors) and rank the next moves
   ${CLI_NAME} init [dir]                       write .starlight/queen/brief.example.json
   ${CLI_NAME} keygen <dir>                     write an Ed25519 receipt-signing keypair (private.pem 0600, public.pem)
@@ -228,7 +228,10 @@ export async function main(argv: string[], io: CliIo = { out: console.log, err: 
         if (problems.length) { io.err(`${values.signals} is not a signals file:`); for (const p of problems) io.err(`  - ${p}`); return 1; }
         signals = raw as EvolveSignals;
       } else {
-        const targetsPath = resolve(values.targets ?? join(process.cwd(), 'config', 'evolve.targets.json'));
+        // Real estate targets (private repos, founder decisions) live in a gitignored local file; the committed file is a public example.
+        const localTargets = join(process.cwd(), 'config', 'evolve.targets.local.json');
+        const targetsPath = resolve(values.targets ?? process.env.STARLIGHT_EVOLVE_TARGETS
+          ?? (existsSync(localTargets) ? localTargets : join(process.cwd(), 'config', 'evolve.targets.json')));
         let targets: EvolveTargets;
         try { targets = readJson(targetsPath) as EvolveTargets; } catch (e) { io.err(`cannot read targets ${targetsPath}: ${(e as Error).message}`); return 1; }
         if (!Array.isArray(targets.repos) || !Array.isArray(targets.doors)) { io.err(`${targetsPath} needs repos[] and doors[]`); return 1; }

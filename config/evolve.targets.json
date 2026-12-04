@@ -1,55 +1,26 @@
 {
-  "$comment": "Targets for `starlight-queen evolve`. Repos and doors are read, never written. Decisions are standing founder questions copied with their source; re-check the source before acting, the source wins.",
+  "$comment": "Public example targets for `starlight-queen evolve`. Real targets (private repos, standing founder decisions) go in config/evolve.targets.local.json, which is gitignored and read first; or pass --targets / STARLIGHT_EVOLVE_TARGETS. Repos and doors are read, never written. A decision is a standing founder question copied with its source; the source wins.",
   "staleDays": 7,
   "defaultBudget": 10,
-  "commerce": { "rail": "polar" },
+  "commerce": {
+    "rail": "polar"
+  },
   "repos": [
-    { "repo": "frankxai/starlight-swarm" },
-    { "repo": "Starlight-Intelligence/starlightintelligence.ai" },
-    { "repo": "Starlight-Intelligence/starlight-command-center" },
-    { "repo": "frankxai/starlight-estate" },
-    { "repo": "frankxai/agentic-ops" },
-    { "repo": "frankxai/frankx.ai-vercel-website" },
-    { "repo": "frankxai/agentic-ops-hub" },
-    { "repo": "frankxai/Starlight-Intelligence-System" }
+    {
+      "repo": "frankxai/starlight-swarm"
+    }
   ],
   "doors": [
     "https://starlightintelligence.ai/signal",
-    "https://starlightintelligence.ai/multi-agent-ops",
-    "https://agenticincome.ai/",
-    "https://gencreator.ai/api/health",
-    "https://arcanea.ai/",
-    "https://frankx.ai/",
-    "https://realityarchitect.ai/waitlist"
+    "https://frankx.ai/"
   ],
   "decisions": [
     {
-      "id": "credit-case-services",
-      "question": "Does the Qredits case run on a time-boxed services bridge, or on product revenue only?",
-      "unlocks": "Financing and the 12-month revenue plan stop contradicting the no-consulting ruling.",
-      "impact": 5,
-      "source": "starlight-estate TRUTH.md §6.15 (as of 2026-11-14)"
-    },
-    {
-      "id": "wip-cap",
-      "question": "Does the WIP-3 cap govern only founder-attention campaigns, with agent-run lines admitted by outcome gates?",
-      "unlocks": "Agent lanes can run in parallel without every audit re-reporting the cap as a breach.",
+      "id": "example-decision",
+      "question": "Which one product do agents drive buyers to first?",
+      "unlocks": "Every demand move points at one checkout instead of several.",
       "impact": 4,
-      "source": "starlight-estate TRUTH.md §6.4"
-    },
-    {
-      "id": "guardians-record",
-      "question": "May the canon Guardians record under existing Suno style-voices?",
-      "unlocks": "The whole music line and the Five Sanctuaries soundtracks.",
-      "impact": 3,
-      "source": "starlight-estate TRUTH.md §6.1"
-    },
-    {
-      "id": "muapi-dependency",
-      "question": "Stay on MUAPI for arcanea-mcp, or add direct provider adapters?",
-      "unlocks": "Whether the strongest product asset carries a single-supplier risk.",
-      "impact": 3,
-      "source": "starlight-estate TRUTH.md §6.5"
+      "source": "example; replace with where your decisions are recorded"
     }
   ]
 }
