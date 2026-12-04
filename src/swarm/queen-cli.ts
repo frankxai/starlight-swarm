@@ -22,11 +22,15 @@ import { DOMAIN_GENERAL_IDS, GENERALS_SOURCE, isDomainGeneralId } from './genera
 import type { SwarmModelTier } from './generals';
 import { ModelRouter } from './router';
 import { verifyLedger } from './receipts';
+import { collectSignals, rankMoves, renderBoard, signalsProblems } from './evolve';
+import type { EvolveSignals, EvolveTargets } from './evolve';
 
 export const CLI_NAME = 'starlight-queen';
 
-const HELP = `${CLI_NAME} — Starlight Queen kernel (open, MIT). Verifies, routes, classifies. Runs nothing.
+const HELP = `${CLI_NAME} — Starlight Queen kernel (open, MIT). Verifies, routes, classifies, ranks. Runs nothing.
 
+  ${CLI_NAME} evolve [--targets f] [--signals f] [--save-signals f] [--json] [--top n]
+                                               read the estate (PR load, commerce, demand doors) and rank the next moves
   ${CLI_NAME} init [dir]                       write .starlight/queen/brief.example.json
   ${CLI_NAME} keygen <dir>                     write an Ed25519 receipt-signing keypair (private.pem 0600, public.pem)
   ${CLI_NAME} brief check <file>               validate a Brief; exit 1 with every problem listed
@@ -203,6 +207,42 @@ export async function main(argv: string[], io: CliIo = { out: console.log, err: 
       }
       io.out(`${entries.length - bad}/${entries.length} receipts verified`);
       return bad === 0 && entries.length > 0 ? 0 : 1;
+    }
+
+    case 'evolve': {
+      const { values } = parseArgs({
+        args: rest,
+        options: {
+          targets: { type: 'string' },
+          signals: { type: 'string' },
+          'save-signals': { type: 'string' },
+          json: { type: 'boolean', default: false },
+          top: { type: 'string' },
+        },
+      });
+      let signals: EvolveSignals;
+      if (values.signals) {
+        let raw: unknown;
+        try { raw = readJson(values.signals); } catch (e) { io.err(`cannot read ${values.signals}: ${(e as Error).message}`); return 1; }
+        const problems = signalsProblems(raw);
+        if (problems.length) { io.err(`${values.signals} is not a signals file:`); for (const p of problems) io.err(`  - ${p}`); return 1; }
+        signals = raw as EvolveSignals;
+      } else {
+        const targetsPath = resolve(values.targets ?? join(process.cwd(), 'config', 'evolve.targets.json'));
+        let targets: EvolveTargets;
+        try { targets = readJson(targetsPath) as EvolveTargets; } catch (e) { io.err(`cannot read targets ${targetsPath}: ${(e as Error).message}`); return 1; }
+        if (!Array.isArray(targets.repos) || !Array.isArray(targets.doors)) { io.err(`${targetsPath} needs repos[] and doors[]`); return 1; }
+        signals = await collectSignals(targets, {
+          githubToken: process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN,
+          polarToken: process.env.POLAR_ACCESS_TOKEN,
+        });
+      }
+      if (values['save-signals']) writeFileSync(values['save-signals'], JSON.stringify(signals, null, 2) + '\n');
+      const board = rankMoves(signals);
+      const top = values.top !== undefined ? Number(values.top) : 7;
+      if (!Number.isInteger(top) || top < 1) { io.err('--top must be a positive integer'); return 1; }
+      io.out(values.json ? JSON.stringify(board, null, 2) : renderBoard(board, top));
+      return 0;
     }
 
     default:
