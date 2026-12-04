@@ -13,7 +13,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -139,4 +139,30 @@ test('CLI evolve ranks a saved signals file and refuses a malformed one', async 
   assert.match(out.join('\n'), /Put buyers in front of the 3 live Polar products/);
   assert.equal(await main(['evolve', '--signals', bad], io), 1);
   assert.match(err.join('\n'), /not a signals file/);
+});
+
+test('collectRepo reports unknown when the page cap truncates the count', async () => {
+  const fullPage = Array.from({ length: 100 }, () => ({ draft: false, updated_at: '2026-12-01T00:00:00Z' }));
+  const r = await collectRepo({ repo: 'a/b', budget: 1000 }, { fetch: fakeFetch(200, fullPage) }, 7, 10);
+  assert.equal(r.status, 'unknown');
+  if (r.status === 'unknown') assert.match(r.reason, /truncated/);
+});
+
+test('signalsProblems refuses known signals with missing or malformed values', () => {
+  assert.ok(signalsProblems(base({ commerce: { status: 'known', value: {} as never, source: 'polar' } })).some((p) => p.includes('orders')));
+  assert.ok(signalsProblems(base({ commerce: { status: 'known', source: 'polar' } as never })).some((p) => p.includes('commerce.value')));
+  assert.ok(signalsProblems(base({ doors: [{ status: 'known', value: { url: 'x', status: 9999 }, source: 'x' }] })).length > 0);
+  assert.ok(signalsProblems(base({ decisions: [{ id: 'd', question: 'q', unlocks: 'u', impact: 9, source: 's' }] })).length > 0);
+  assert.ok(signalsProblems(base({ repos: [{ status: 'unknown', source: 'github:a/b' } as never] })).length > 0);
+});
+
+test('CLI evolve creates the parent directory for --save-signals', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'evolve-save-'));
+  const good = join(dir, 'good.json');
+  writeFileSync(good, JSON.stringify(base()));
+  // --signals replays without network; --save-signals rewrites into a nested, missing directory
+  const target = join(dir, 'nested', 'deeper', 'signals.json');
+  const io = { out: () => {}, err: () => {} };
+  assert.equal(await main(['evolve', '--signals', good, '--save-signals', target], io), 0);
+  assert.ok(existsSync(target));
 });

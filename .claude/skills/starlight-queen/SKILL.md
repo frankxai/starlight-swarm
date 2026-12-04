@@ -70,8 +70,8 @@ ruled; check `TRUTH.md` first. Record the answer where the estate records ruling
    and the work splits into independent parts. Web surfaces go through
    `web-release-gate`; GPU surfaces through `gpu-surface`.
 5. Build, run the allowed checks, open a **draft** PR, and have the verifier family
-   review it. Merging, publishing, pricing and sending stay with the owner unless the
-   estate's own landing rule (`AGENTS.md` §5e in the estate repo) holds in full.
+   review it. Merging, publishing, pricing, sending and anything that moves money stay
+   with the owner, always. No other repository's rule relaxes this charter.
 
 | Move lever | Lead General |
 | --- | --- |

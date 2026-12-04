@@ -374,6 +374,9 @@ async function getJson(f: typeof fetch, url: string, headers: Record<string, str
   return { status: res.status, body };
 }
 
+/** Page cap for one repo's PR list. Past it the count is incomplete and reported unknown, never partial. */
+export const MAX_PR_PAGES = 10;
+
 export async function collectRepo(target: { repo: string; budget?: number }, env: CollectEnv, staleDays: number, defaultBudget: number): Promise<Signal<RepoLoad>> {
   const source = `github:${target.repo}`;
   const f = env.fetch ?? fetch;
@@ -382,8 +385,9 @@ export async function collectRepo(target: { repo: string; budget?: number }, env
   const now = (env.now ?? (() => new Date()))().getTime();
   const staleBefore = now - staleDays * 86_400_000;
   let openPrs = 0, drafts = 0, staleDrafts = 0;
+  let exhausted = false;
   try {
-    for (let page = 1; page <= 10; page += 1) {
+    for (let page = 1; page <= MAX_PR_PAGES; page += 1) {
       const { status, body } = await getJson(f, `https://api.github.com/repos/${target.repo}/pulls?state=open&per_page=100&page=${page}`, headers, env.timeoutMs ?? 15_000);
       if (status !== 200 || !Array.isArray(body)) return { status: 'unknown', reason: `GitHub answered ${status}${env.githubToken ? '' : ' (no token set)'}`, source };
       for (const pr of body as { draft?: boolean; updated_at?: string }[]) {
@@ -394,11 +398,12 @@ export async function collectRepo(target: { repo: string; budget?: number }, env
           if (Number.isFinite(t) && t < staleBefore) staleDrafts += 1;
         }
       }
-      if (body.length < 100) break;
+      if (body.length < 100) { exhausted = true; break; }
     }
   } catch (e) {
     return { status: 'unknown', reason: `cannot reach GitHub: ${(e as Error).message}`, source };
   }
+  if (!exhausted) return { status: 'unknown', reason: `more than ${MAX_PR_PAGES * 100} open PRs; count truncated at the page cap`, source };
   return { status: 'known', value: { repo: target.repo, openPrs, drafts, staleDrafts, budget: target.budget ?? defaultBudget }, source };
 }
 
@@ -453,20 +458,47 @@ export async function collectSignals(targets: EvolveTargets, env: CollectEnv = {
   };
 }
 
-/** Shape check for a saved signals file, so a hand-edited file cannot pass as measured. */
+/** Shape check for a saved signals file, so a hand-edited or malformed file cannot pass as measured. */
 export function signalsProblems(v: unknown): string[] {
   if (!v || typeof v !== 'object') return ['signals is not an object'];
   const s = v as Record<string, unknown>;
   const p: string[] = [];
+  const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+  const str = (x: unknown) => typeof x === 'string' && x.trim().length > 0;
+  const count = (x: unknown) => typeof x === 'number' && Number.isInteger(x) && x >= 0;
   if (s.schema !== EVOLVE_SCHEMA) p.push(`schema must be ${EVOLVE_SCHEMA}`);
   if (typeof s.measuredAt !== 'string' || Number.isNaN(Date.parse(s.measuredAt))) p.push('measuredAt must be an ISO date');
+
+  const signal = (x: unknown, label: string, value: (v: Record<string, unknown>) => string[]) => {
+    if (!obj(x)) { p.push(`${label} must be an object`); return; }
+    if (!str(x.source)) p.push(`${label}.source must be a non-empty string`);
+    if (x.status === 'unknown') { if (!str(x.reason)) p.push(`${label}.reason must be a non-empty string`); return; }
+    if (x.status !== 'known') { p.push(`${label}.status must be "known" or "unknown"`); return; }
+    if (!obj(x.value)) { p.push(`${label}.value must be an object`); return; }
+    for (const e of value(x.value)) p.push(`${label}.value.${e}`);
+  };
+
+  signal(s.commerce, 'commerce', (c) => [
+    ...(str(c.rail) ? [] : ['rail must be a non-empty string']),
+    ...(str(c.currency) ? [] : ['currency must be a non-empty string']),
+    ...(['liveProducts', 'orders'] as const).filter((k) => !count(c[k])).map((k) => `${k} must be a non-negative integer`),
+    ...(typeof c.netMinor === 'number' && Number.isFinite(c.netMinor) ? [] : ['netMinor must be a finite number']),
+  ]);
   if (!Array.isArray(s.repos)) p.push('repos must be an array');
+  else s.repos.forEach((r, i) => signal(r, `repos[${i}]`, (v) => [
+    ...(str(v.repo) ? [] : ['repo must be a non-empty string']),
+    ...(['openPrs', 'drafts', 'staleDrafts', 'budget'] as const).filter((k) => !count(v[k])).map((k) => `${k} must be a non-negative integer`),
+  ]));
   if (!Array.isArray(s.doors)) p.push('doors must be an array');
+  else s.doors.forEach((d, i) => signal(d, `doors[${i}]`, (v) => [
+    ...(str(v.url) ? [] : ['url must be a non-empty string']),
+    ...(typeof v.status === 'number' && Number.isInteger(v.status) && v.status >= 100 && v.status <= 599 ? [] : ['status must be an HTTP status code']),
+  ]));
   if (!Array.isArray(s.decisions)) p.push('decisions must be an array');
-  const isSignal = (x: unknown) => !!x && typeof x === 'object' && ((x as { status?: unknown }).status === 'known' || (x as { status?: unknown }).status === 'unknown');
-  if (!isSignal(s.commerce)) p.push('commerce must be a known/unknown signal');
-  for (const [k, arr] of [['repos', s.repos], ['doors', s.doors]] as const) {
-    if (Array.isArray(arr) && !arr.every(isSignal)) p.push(`every entry in ${k} must be a known/unknown signal`);
-  }
+  else s.decisions.forEach((d, i) => {
+    if (!obj(d)) { p.push(`decisions[${i}] must be an object`); return; }
+    for (const k of ['id', 'question', 'unlocks', 'source']) if (!str(d[k])) p.push(`decisions[${i}].${k} must be a non-empty string`);
+    if (!(typeof d.impact === 'number' && Number.isInteger(d.impact) && d.impact >= 1 && d.impact <= 5)) p.push(`decisions[${i}].impact must be an integer 1–5`);
+  });
   return p;
 }

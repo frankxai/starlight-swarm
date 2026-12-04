@@ -14,7 +14,7 @@
 import { parseArgs } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { BRIEF_SCHEMA, briefProblems } from './brief';
 import { classify, riskTierOf } from './escalation';
 import type { Action, ActionKind, StreamId } from './escalation';
@@ -237,7 +237,10 @@ export async function main(argv: string[], io: CliIo = { out: console.log, err: 
           polarToken: process.env.POLAR_ACCESS_TOKEN,
         });
       }
-      if (values['save-signals']) writeFileSync(values['save-signals'], JSON.stringify(signals, null, 2) + '\n');
+      if (values['save-signals']) {
+        mkdirSync(dirname(resolve(values['save-signals'])), { recursive: true });
+        writeFileSync(values['save-signals'], JSON.stringify(signals, null, 2) + '\n');
+      }
       const board = rankMoves(signals);
       const top = values.top !== undefined ? Number(values.top) : 7;
       if (!Number.isInteger(top) || top < 1) { io.err('--top must be a positive integer'); return 1; }
