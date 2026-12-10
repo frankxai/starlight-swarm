@@ -12,10 +12,10 @@ Write a header into the profile SOUL file that points at `queen/SOUL.md`. The he
 
 ## What this harness brings
 
-Source: the estate harness matrix, 2026-12-10. None of these was exercised against a live session for this adapter.
+This lists what the adapter files do. Nothing here was exercised against a live session.
 
-- Cron, Telegram and memory: the clock of the swarm (per the estate harness matrix; not exercised in a live session)
-- Per-profile skills and a profile SOUL header (per the estate harness matrix; not exercised in a live session)
+- Points the harness at queen/SOUL.md through profiles/<name>/SOUL.md using a profile header
+- Intended role, an assumption to confirm in a live session: the clock of the swarm; this adapter enables no schedule
 
 ## Limitations
 
