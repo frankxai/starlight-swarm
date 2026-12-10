@@ -25,6 +25,7 @@ import { ModelRouter } from './router';
 import { verifyLedger } from './receipts';
 import { parseQueenAdapter } from './queen-adapter';
 import { InstallError, planInstall, removeBlock, renderBlock } from './queen-install';
+import { commitText, readBinary } from './queen-install-io';
 import { collectSignals, rankMoves, renderBoard, signalsProblems } from './evolve';
 import type { EvolveSignals, EvolveTargets } from './evolve';
 
@@ -94,14 +95,20 @@ export async function main(argv: string[], io: CliIo = { out: console.log, err: 
         }
         return 0;
       }
-      if (sub !== 'install' && sub !== 'remove') { io.err(`usage: ${CLI_NAME} adapter list | install --harness h --target <file> | remove --target <file>`); return 1; }
+      if (sub !== 'install' && sub !== 'remove') { io.err(`usage: ${CLI_NAME} adapter list | install --harness h --target <file> [--soul f] [--write] | remove --target <file> [--write]`); return 1; }
       const { values } = parseArgs({
         args: flags,
         options: { harness: { type: 'string' }, target: { type: 'string' }, soul: { type: 'string' }, write: { type: 'boolean', default: false } },
       });
       if (!values.target) { io.err('--target <file> is required: say exactly which file to change; nothing is guessed'); return 1; }
       const target = resolve(values.target);
-      const existing = existsSync(target) ? readFileSync(target, 'utf8') : null;
+      let existing: string | null;
+      try {
+        existing = readBinary(target);
+      } catch (e) {
+        io.err(`cannot read ${target}: ${(e as Error).message}`);
+        return 1;
+      }
       let next: string;
       let summary: string;
       try {
@@ -125,13 +132,13 @@ export async function main(argv: string[], io: CliIo = { out: console.log, err: 
       io.out(`${sub}: ${summary} -> ${target}`);
       if (!values.write) { io.out('dry run: nothing was written; add --write to apply'); return 0; }
       if (summary === 'unchanged') return 0;
-      mkdirSync(dirname(target), { recursive: true });
-      if (existing !== null) {
-        const bak = existsSync(`${target}.bak`) ? `${target}.bak.${Date.now()}` : `${target}.bak`;
-        writeFileSync(bak, existing);
-        io.out(`backup: ${bak}`);
+      try {
+        const { backup } = commitText(target, existing, next);
+        if (backup) io.out(`backup: ${backup}`);
+      } catch (e) {
+        io.err(`failed, the original file is untouched: ${(e as Error).message}`);
+        return 1;
       }
-      writeFileSync(target, next);
       io.out(`wrote: ${target}`);
       return 0;
     }

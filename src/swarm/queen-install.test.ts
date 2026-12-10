@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { main } from './queen-cli';
 import { parseQueenAdapter } from './queen-adapter';
 import { InstallError, applyBlock, findBlock, planInstall, removeBlock, renderBlock } from './queen-install';
+import { commitText } from './queen-install-io';
 
 const adapter = (over: Record<string, unknown> = {}) =>
   parseQueenAdapter({
@@ -25,10 +26,16 @@ const adapter = (over: Record<string, unknown> = {}) =>
 const SOUL = '/work/queen/SOUL.md';
 const ORIGINAL = '# My rules\n\nKeep tests green.\n';
 
-test('the block is a pointer to the SOUL, not a copy of it', () => {
-  const block = renderBlock(adapter(), SOUL);
-  assert.ok(block.includes(SOUL));
-  assert.ok(!/Who she is|Human gates/.test(block), 'no SOUL text is copied into the block');
+test('the block is exactly a pointer to the SOUL, not a copy of it', () => {
+  assert.equal(
+    renderBlock(adapter(), SOUL),
+    [
+      '<!-- starlight-queen:start harness=codex -->',
+      "When this session is placed into a swarm, read `/work/queen/SOUL.md` first. It holds the Queen's identity, her human gates and her first moves.",
+      'Harness notes for codex: adapters/codex/ADAPTER.md. Do not copy the SOUL into this file.',
+      '<!-- starlight-queen:end -->',
+    ].join('\n'),
+  );
 });
 
 test('install appends after existing content and leaves that content byte for byte', () => {
@@ -54,22 +61,33 @@ test('a changed SOUL path replaces the block in place instead of adding a second
 });
 
 test('text after the block is also left alone when the block is replaced', () => {
-  const withTail = applyBlock(ORIGINAL, renderBlock(adapter(), SOUL), 'markdown-block') + '\n## Later section\nkeep me\n';
+  const withTail = planInstall(ORIGINAL, adapter(), SOUL).next + '\n## Later section\nkeep me\n';
   const replaced = planInstall(withTail, adapter(), '/elsewhere/SOUL.md').next;
   assert.ok(replaced.endsWith('\n## Later section\nkeep me\n'));
 });
 
-test('remove restores the original text', () => {
-  const installed = planInstall(ORIGINAL, adapter(), SOUL).next;
-  assert.equal(removeBlock(installed), ORIGINAL);
+test('install then remove returns the original exactly, whatever the trailing lines or line endings', () => {
+  for (const original of ['# A\n', '# A\n\n', '# A\n\n\n', 'one\r\ntwo\r\n', 'one\r\ntwo\r\n\r\n', '\n# starts blank\n']) {
+    const installed = planInstall(original, adapter(), SOUL).next;
+    assert.equal(removeBlock(installed), original, JSON.stringify(original));
+  }
   assert.equal(removeBlock(ORIGINAL), ORIGINAL, 'removing from a file without a block changes nothing');
 });
 
-test('a profile header goes on top, and remove restores the profile', () => {
+test('CRLF files get CRLF added and no bare LF', () => {
+  const crlf = 'one\r\ntwo\r\n';
+  const next = planInstall(crlf, adapter(), SOUL).next;
+  assert.ok(next.startsWith(crlf));
+  assert.equal(next.replace(/\r\n/g, '').includes('\n'), false, 'every line ending the installer added is CRLF');
+});
+
+test('a profile header goes on top, and remove restores the profile exactly', () => {
   const hermes = adapter({ harness: 'hermes', strategy: 'profile-header', instruction_target: 'profiles/<name>/SOUL.md' });
-  const installed = planInstall('# Profile\n', hermes, SOUL).next;
-  assert.ok(installed.startsWith('<!-- starlight-queen:start harness=hermes -->'));
-  assert.equal(removeBlock(installed), '# Profile\n');
+  for (const profile of ['# Profile\n', '\n# starts blank\n', '']) {
+    const installed = planInstall(profile, hermes, SOUL).next;
+    assert.ok(installed.startsWith('<!-- starlight-queen:start harness=hermes -->'));
+    assert.equal(removeBlock(installed), profile, JSON.stringify(profile));
+  }
 });
 
 test('a missing file is created with just the block', () => {
@@ -78,17 +96,65 @@ test('a missing file is created with just the block', () => {
   assert.ok(findBlock(plan.next));
 });
 
+test('a file with no final newline is refused rather than reshaped', () => {
+  assert.throws(() => planInstall('no newline at the end', adapter(), SOUL), /does not end with a newline/);
+});
+
 test('damaged markers are refused, never guessed at', () => {
-  const onlyStart = 'a\n<!-- starlight-queen:start harness=codex -->\nb\n';
-  assert.throws(() => planInstall(onlyStart, adapter(), SOUL), InstallError);
-  const doubled = planInstall(ORIGINAL, adapter(), SOUL).next + planInstall(ORIGINAL, adapter(), SOUL).next;
-  assert.throws(() => planInstall(doubled, adapter(), SOUL), /exactly one start and one end/);
-  const reversed = '<!-- starlight-queen:end -->\n<!-- starlight-queen:start harness=codex -->';
-  assert.throws(() => findBlock(reversed), InstallError);
+  assert.throws(() => planInstall('a\n<!-- starlight-queen:start harness=codex -->\nb\n', adapter(), SOUL), InstallError);
+  const one = planInstall(ORIGINAL, adapter(), SOUL).next;
+  assert.throws(() => planInstall(one + one, adapter(), SOUL), /exactly one start and one end/);
+  assert.throws(() => findBlock('<!-- starlight-queen:end -->\n<!-- starlight-queen:start harness=codex -->'), InstallError);
+  for (const mangled of ['<!-- starlight-queen:start-->', '<!--starlight-queen:end-->', '<!-- starlight-queen:start harness=Codex -->']) {
+    assert.throws(() => planInstall(`${ORIGINAL}${mangled}\n`, adapter(), SOUL), /malformed/, mangled);
+  }
 });
 
 test('a disabled seat cannot be installed', () => {
   assert.throws(() => planInstall(ORIGINAL, adapter({ harness: 'opencode', seat: 'disabled', instruction_target: '~/.config/opencode/AGENTS.md' }), SOUL), /seat disabled/);
+});
+
+test('a backup is made first, the target is untouched until the end, and the swap is all or nothing', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'queen-io-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = join(dir, 'AGENTS.md');
+  writeFileSync(target, ORIGINAL);
+  let seen = '';
+  commitText(target, ORIGINAL, 'NEW\n', {
+    beforeCommit: () => {
+      assert.equal(readFileSync(`${target}.bak`, 'latin1'), ORIGINAL, 'the backup already holds the original');
+      assert.equal(readFileSync(target, 'latin1'), ORIGINAL, 'the target has not been touched yet');
+      seen = 'checked';
+    },
+  });
+  assert.equal(seen, 'checked');
+  assert.equal(readFileSync(target, 'latin1'), 'NEW\n');
+  assert.deepEqual(readdirSync(dir).sort(), ['AGENTS.md', 'AGENTS.md.bak'], 'no temporary file is left behind');
+});
+
+test('a concurrent edit stops the install and keeps the edit', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'queen-io-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = join(dir, 'AGENTS.md');
+  writeFileSync(target, ORIGINAL);
+  assert.throws(
+    () => commitText(target, ORIGINAL, 'NEW\n', { beforeCommit: () => writeFileSync(target, ORIGINAL + 'edited meanwhile\n') }),
+    /changed while the install was running/,
+  );
+  assert.equal(readFileSync(target, 'utf8'), ORIGINAL + 'edited meanwhile\n', 'the other edit survives');
+  assert.deepEqual(readdirSync(dir).sort(), ['AGENTS.md', 'AGENTS.md.bak'], 'the temporary file is cleaned up');
+});
+
+test('a backup that already exists is never overwritten', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'queen-io-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = join(dir, 'AGENTS.md');
+  writeFileSync(target, ORIGINAL);
+  writeFileSync(`${target}.bak`, 'older backup');
+  const { backup } = commitText(target, ORIGINAL, 'NEW\n');
+  assert.equal(readFileSync(`${target}.bak`, 'utf8'), 'older backup');
+  assert.equal(backup, `${target}.bak.1`);
+  assert.equal(readFileSync(`${target}.bak.1`, 'utf8'), ORIGINAL);
 });
 
 async function queen(...argv: string[]) {
@@ -125,6 +191,23 @@ test('the CLI is a dry run until --write, then backs up and writes', async (t) =
   assert.equal(readFileSync(target, 'utf8'), ORIGINAL);
 });
 
+test('bytes outside the block survive even when they are not valid UTF-8', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'queen-install-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = join(dir, 'AGENTS.md');
+  const original = Buffer.concat([Buffer.from('caf'), Buffer.from([0xe9, 0xff, 0xfe]), Buffer.from(' ü\n', 'utf8')]);
+  writeFileSync(target, original);
+
+  const live = await queen('adapter', 'install', '--harness', 'codex', '--target', target, '--write');
+  assert.equal(live.code, 0, live.err);
+  const installed = readFileSync(target);
+  assert.ok(installed.subarray(0, original.length).equals(original), 'the original bytes are unchanged');
+
+  const removed = await queen('adapter', 'remove', '--target', target, '--write');
+  assert.equal(removed.code, 0, removed.err);
+  assert.ok(readFileSync(target).equals(original), 'remove returns the exact original bytes');
+});
+
 test('the CLI refuses without a target, an unknown harness, and OpenCode', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'queen-install-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -143,4 +226,8 @@ test('adapter list names every shipped harness and keeps OpenCode disabled', asy
   assert.equal(list.code, 0, list.err);
   for (const h of ['claude-code', 'codex', 'hermes', 'opencode']) assert.match(list.out, new RegExp(h));
   assert.match(list.out, /opencode\s+seat disabled/);
+});
+
+test('applyBlock on a file without a trailing newline throws before anything is written', () => {
+  assert.throws(() => applyBlock('x', 'B', 'markdown-block', '\n'), InstallError);
 });

@@ -1,28 +1,41 @@
 /**
  * queen-install.ts: put a pointer to queen/SOUL.md into a harness instruction file, and take it out again.
  *
- * The block is a pointer, never a copy, so there is still exactly one SOUL. Everything outside
- * the markers is left byte for byte as it was. The functions here are pure (text in, text out);
- * the CLI does the file work and writes a `.bak` before it changes anything.
+ * The block is a pointer, never a copy, so there is still exactly one SOUL. Everything outside the
+ * markers is left byte for byte as it was.
+ *
+ * Text handling: callers pass file content as a "binary string" (Buffer.toString('latin1')), so
+ * every byte round-trips whatever encoding the user's file has. The block is converted into the same
+ * form before it is inserted. Line endings follow the file: CRLF files get CRLF, everything else LF.
+ *
+ * Install always adds exactly one blank line before the block and one line ending after it, and
+ * remove takes away exactly that, so install then remove returns the original file.
  */
 
 import type { QueenAdapter } from './queen-adapter';
 
 const startMarker = (harness: string): string => `<!-- starlight-queen:start harness=${harness} -->`;
 const END_MARKER = '<!-- starlight-queen:end -->';
-const START_PATTERN = /<!-- starlight-queen:start [^>]*-->/g;
-const END_PATTERN = /<!-- starlight-queen:end -->/g;
+const START_EXACT = /<!-- starlight-queen:start harness=[a-z-]+ -->/g;
+const END_EXACT = /<!-- starlight-queen:end -->/g;
+const START_LOOSE = /starlight-queen:start/g;
+const END_LOOSE = /starlight-queen:end/g;
 
 export class InstallError extends Error {}
 
-/** The text between (and including) the markers. A pointer to the SOUL and the adapter note, nothing more. */
-export function renderBlock(adapter: QueenAdapter, soulPath: string): string {
+/** Re-encode ordinary text into the binary-string form the file content uses. */
+export const toBinary = (text: string): string => Buffer.from(text, 'utf8').toString('latin1');
+
+export const detectEol = (text: string): string => (text.includes('\r\n') ? '\r\n' : '\n');
+
+/** The lines between (and including) the markers, joined with `eol`. A pointer and a note, nothing more. */
+export function renderBlock(adapter: QueenAdapter, soulPath: string, eol = '\n'): string {
   return [
     startMarker(adapter.harness),
     `When this session is placed into a swarm, read \`${soulPath}\` first. It holds the Queen's identity, her human gates and her first moves.`,
     `Harness notes for ${adapter.harness}: adapters/${adapter.harness}/ADAPTER.md. Do not copy the SOUL into this file.`,
     END_MARKER,
-  ].join('\n');
+  ].join(eol);
 }
 
 interface Span {
@@ -30,41 +43,51 @@ interface Span {
   end: number;
 }
 
-/** The one marked span in `text`, or null. Throws when the markers are unpaired, repeated or reversed. */
+/** The one marked span in `text`, or null. Throws on anything that is not exactly one clean pair. */
 export function findBlock(text: string): Span | null {
-  const starts = [...text.matchAll(START_PATTERN)];
-  const ends = [...text.matchAll(END_PATTERN)];
-  if (starts.length === 0 && ends.length === 0) return null;
+  const looseStarts = (text.match(START_LOOSE) ?? []).length;
+  const looseEnds = (text.match(END_LOOSE) ?? []).length;
+  if (looseStarts === 0 && looseEnds === 0) return null;
+  const starts = [...text.matchAll(START_EXACT)];
+  const ends = [...text.matchAll(END_EXACT)];
+  if (starts.length !== looseStarts || ends.length !== looseEnds) {
+    throw new InstallError('a Queen marker is present but malformed; fix the file by hand');
+  }
   if (starts.length !== 1 || ends.length !== 1) {
     throw new InstallError(`expected exactly one start and one end marker, found ${starts.length} start and ${ends.length} end; fix the file by hand`);
   }
   const start = starts[0].index ?? 0;
-  const endMatch = ends[0];
-  const end = (endMatch.index ?? 0) + endMatch[0].length;
+  const end = (ends[0].index ?? 0) + ends[0][0].length;
   if (end <= start) throw new InstallError('the end marker comes before the start marker; fix the file by hand');
   return { start, end };
 }
 
 /** Insert or replace the block. Idempotent: applying the same block twice changes nothing. */
-export function applyBlock(existing: string | null, block: string, strategy: QueenAdapter['strategy']): string {
-  const text = existing ?? '';
-  const span = findBlock(text);
-  if (span) return text.slice(0, span.start) + block + text.slice(span.end);
-  if (text === '') return block + '\n';
-  if (strategy === 'profile-header') return block + '\n\n' + text;
-  const separator = text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n';
-  return text + separator + block + '\n';
+export function applyBlock(existing: string, block: string, strategy: QueenAdapter['strategy'], eol: string): string {
+  const span = findBlock(existing);
+  if (span) return existing.slice(0, span.start) + block + existing.slice(span.end);
+  if (existing === '') return block + eol;
+  if (strategy === 'profile-header') return block + eol + eol + existing;
+  if (!existing.endsWith('\n')) {
+    throw new InstallError('the file does not end with a newline; add one first, the installer will not change your text');
+  }
+  return existing + eol + block + eol;
 }
 
-/** Take the block out and close the gap it leaves, restoring the text that was there before an install. */
+/** Take the block out, plus exactly the separator install added, so the original file comes back. */
 export function removeBlock(existing: string): string {
   const span = findBlock(existing);
   if (!span) return existing;
-  const before = existing.slice(0, span.start);
-  const after = existing.slice(span.end);
-  if (before === '') return after.replace(/^\n{1,2}/, '');
-  if (after.replace(/^\n/, '') === '') return before.replace(/\n{1,2}$/, '\n');
-  return before + after.replace(/^\n/, '');
+  const eol = detectEol(existing);
+  let before = existing.slice(0, span.start);
+  let after = existing.slice(span.end);
+  if (after.startsWith(eol)) after = after.slice(eol.length);
+  if (before === '') {
+    if (after.startsWith(eol)) after = after.slice(eol.length);
+  } else if (before.endsWith(eol + eol)) {
+    before = before.slice(0, before.length - eol.length);
+  }
+  return before + after;
 }
 
 export interface InstallPlan {
@@ -72,11 +95,15 @@ export interface InstallPlan {
   next: string;
 }
 
+/** `existing` is null for a missing file, otherwise the file as a binary string. */
 export function planInstall(existing: string | null, adapter: QueenAdapter, soulPath: string): InstallPlan {
   if (adapter.harness === 'opencode' || adapter.seat === 'disabled') {
     throw new InstallError(`${adapter.harness} has its seat ${adapter.seat === 'disabled' ? 'disabled' : 'restricted'}; enabling a chair is the repository owner's decision, not an install step`);
   }
-  const next = applyBlock(existing, renderBlock(adapter, soulPath), adapter.strategy);
+  const text = existing ?? '';
+  const eol = detectEol(text);
+  const block = toBinary(renderBlock(adapter, soulPath, eol));
+  const next = applyBlock(text, block, adapter.strategy, eol);
   if (existing === null) return { action: 'create', next };
   if (next === existing) return { action: 'unchanged', next };
   return { action: findBlock(existing) ? 'replace' : 'append', next };
