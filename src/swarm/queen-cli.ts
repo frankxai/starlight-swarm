@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { BRIEF_SCHEMA, briefProblems } from './brief';
 import { classify, riskTierOf } from './escalation';
 import type { Action, ActionKind, StreamId } from './escalation';
@@ -22,6 +23,8 @@ import { DOMAIN_GENERAL_IDS, GENERALS_SOURCE, isDomainGeneralId } from './genera
 import type { SwarmModelTier } from './generals';
 import { ModelRouter } from './router';
 import { verifyLedger } from './receipts';
+import { parseQueenAdapter } from './queen-adapter';
+import { InstallError, planInstall, removeBlock, renderBlock } from './queen-install';
 import { collectSignals, rankMoves, renderBoard, signalsProblems } from './evolve';
 import type { EvolveSignals, EvolveTargets } from './evolve';
 
@@ -38,6 +41,10 @@ const HELP = `${CLI_NAME} — Starlight Queen kernel (open, MIT). Verifies, rout
   ${CLI_NAME} classify --kind k --stream s [--amount n --cap n --moves-money --irreversible --cross-stream]
   ${CLI_NAME} receipt verify <ledger.jsonl> --key <public.pem>[,<public.pem>]
   ${CLI_NAME} generals                         list the Domain Generals and their source commit
+  ${CLI_NAME} adapter list                     the harness adapters and where each reads its instructions
+  ${CLI_NAME} adapter install --harness h --target <file> [--soul f] [--write]
+  ${CLI_NAME} adapter remove --target <file> [--write]
+                                               put or take the Queen pointer block in an instruction file; a dry run unless --write
 
 Generals: ${DOMAIN_GENERAL_IDS.join(', ')}
 Not here: run / watch. Dispatch lives in the queen-ops hooks pack and the private controller.`;
@@ -75,6 +82,60 @@ export async function main(argv: string[], io: CliIo = { out: console.log, err: 
   }
 
   switch (cmd) {
+    case 'adapter': {
+      const [sub, ...flags] = rest;
+      const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+      const harnesses = ['claude-code', 'codex', 'hermes', 'opencode'];
+      const loadAdapter = (harness: string) => parseQueenAdapter(readJson(join(repoRoot, 'adapters', harness, 'adapter.json')));
+      if (sub === 'list') {
+        for (const h of harnesses) {
+          const a = loadAdapter(h);
+          io.out(`${a.harness.padEnd(12)} seat ${a.seat.padEnd(8)} ${a.strategy.padEnd(15)} ${a.instruction_target}`);
+        }
+        return 0;
+      }
+      if (sub !== 'install' && sub !== 'remove') { io.err(`usage: ${CLI_NAME} adapter list | install --harness h --target <file> | remove --target <file>`); return 1; }
+      const { values } = parseArgs({
+        args: flags,
+        options: { harness: { type: 'string' }, target: { type: 'string' }, soul: { type: 'string' }, write: { type: 'boolean', default: false } },
+      });
+      if (!values.target) { io.err('--target <file> is required: say exactly which file to change; nothing is guessed'); return 1; }
+      const target = resolve(values.target);
+      const existing = existsSync(target) ? readFileSync(target, 'utf8') : null;
+      let next: string;
+      let summary: string;
+      try {
+        if (sub === 'install') {
+          if (!values.harness || !harnesses.includes(values.harness)) { io.err(`--harness must be one of ${harnesses.join(', ')}`); return 1; }
+          const soul = resolve(values.soul ?? join(repoRoot, 'queen', 'SOUL.md'));
+          if (!existsSync(soul)) { io.err(`SOUL not found at ${soul}; pass --soul`); return 1; }
+          const plan = planInstall(existing, loadAdapter(values.harness), soul);
+          next = plan.next;
+          summary = plan.action;
+          if (!values.write) io.out(renderBlock(loadAdapter(values.harness), soul));
+        } else {
+          if (existing === null) { io.err(`cannot read ${target}`); return 1; }
+          next = removeBlock(existing);
+          summary = next === existing ? 'unchanged' : 'remove';
+        }
+      } catch (e) {
+        if (e instanceof InstallError) { io.err(`refusing: ${e.message}`); return 1; }
+        throw e;
+      }
+      io.out(`${sub}: ${summary} -> ${target}`);
+      if (!values.write) { io.out('dry run: nothing was written; add --write to apply'); return 0; }
+      if (summary === 'unchanged') return 0;
+      mkdirSync(dirname(target), { recursive: true });
+      if (existing !== null) {
+        const bak = existsSync(`${target}.bak`) ? `${target}.bak.${Date.now()}` : `${target}.bak`;
+        writeFileSync(bak, existing);
+        io.out(`backup: ${bak}`);
+      }
+      writeFileSync(target, next);
+      io.out(`wrote: ${target}`);
+      return 0;
+    }
+
     case 'generals': {
       for (const id of DOMAIN_GENERAL_IDS) io.out(id);
       io.out(`source: ${GENERALS_SOURCE.repo}@${GENERALS_SOURCE.commit.slice(0, 12)} ${GENERALS_SOURCE.path}`);
