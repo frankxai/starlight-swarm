@@ -9,30 +9,34 @@
  * form before it is inserted. Line endings follow the file: CRLF files get CRLF, everything else LF.
  *
  * Install always adds exactly one blank line before the block and one line ending after it and marks
- * the block with sep=1. Remove takes away exactly that for a marked block, so install then remove
- * returns the original file. A block without sep=1 was written by hand: only the block itself goes.
+ * the block with sep=lf or sep=crlf, the line ending it used. Remove takes away exactly that for a marked block, so install then remove
+ * returns the original file. A block without sep= was written by hand: only the block itself goes.
  */
 
 import type { QueenAdapter } from './queen-adapter';
 
-const startMarker = (harness: string): string => `<!-- starlight-queen:start harness=${harness} sep=1 -->`;
+const startMarker = (harness: string, eol: string): string => `<!-- starlight-queen:start harness=${harness} sep=${eol === '\r\n' ? 'crlf' : 'lf'} -->`;
 const END_MARKER = '<!-- starlight-queen:end -->';
-const START_EXACT = /<!-- starlight-queen:start harness=[a-z-]+( sep=1)? -->/g;
+const START_EXACT = /<!-- starlight-queen:start harness=[a-z-]+( sep=(lf|crlf))? -->/g;
 const END_EXACT = /<!-- starlight-queen:end -->/g;
-const START_LOOSE = /starlight-queen:start/gi;
-const END_LOOSE = /starlight-queen:end/gi;
+const START_LOOSE = /starlight[-_ ]?queen\s*:\s*start/gi;
+const END_LOOSE = /starlight[-_ ]?queen\s*:\s*end/gi;
 
 export class InstallError extends Error {}
 
 /** Re-encode ordinary text into the binary-string form the file content uses. */
 export const toBinary = (text: string): string => Buffer.from(text, 'utf8').toString('latin1');
 
-export const detectEol = (text: string): string => (text.includes('\r\n') ? '\r\n' : '\n');
+/** The line ending of the file's last line break, which is the one a new block should match. */
+export function detectEol(text: string): string {
+  const last = text.lastIndexOf('\n');
+  return last > 0 && text[last - 1] === '\r' ? '\r\n' : '\n';
+}
 
 /** The lines between (and including) the markers, joined with `eol`. A pointer and a note, nothing more. */
 export function renderBlock(adapter: QueenAdapter, soulPath: string, eol = '\n'): string {
   return [
-    startMarker(adapter.harness),
+    startMarker(adapter.harness, eol),
     `When this session is placed into a swarm, read \`${soulPath}\` first. It holds the Queen's identity, her human gates and her first moves.`,
     `Harness notes for ${adapter.harness}: adapters/${adapter.harness}/ADAPTER.md. Do not copy the SOUL into this file.`,
     END_MARKER,
@@ -44,6 +48,8 @@ interface Span {
   end: number;
   /** True when the installer wrote this block, so it also added the separator that surrounds it. */
   installed: boolean;
+  /** The line ending recorded in the marker, or null for a block written by hand. */
+  eol: string | null;
 }
 
 /** The one marked span in `text`, or null. Throws on anything that is not exactly one clean pair. */
@@ -62,7 +68,8 @@ export function findBlock(text: string): Span | null {
   const start = starts[0].index ?? 0;
   const end = (ends[0].index ?? 0) + ends[0][0].length;
   if (end <= start) throw new InstallError('the end marker comes before the start marker; fix the file by hand');
-  return { start, end, installed: starts[0][1] !== undefined };
+  const recorded = starts[0][2];
+  return { start, end, installed: recorded !== undefined, eol: recorded === undefined ? null : recorded === 'crlf' ? '\r\n' : '\n' };
 }
 
 /** Insert or replace the block. Idempotent: applying the same block twice changes nothing. */
@@ -82,7 +89,7 @@ export function removeBlock(existing: string): string {
   const span = findBlock(existing);
   if (!span) return existing;
   if (!span.installed) return existing.slice(0, span.start) + existing.slice(span.end);
-  const eol = detectEol(existing);
+  const eol = span.eol ?? detectEol(existing);
   let before = existing.slice(0, span.start);
   let after = existing.slice(span.end);
   if (after.startsWith(eol)) after = after.slice(eol.length);
@@ -105,7 +112,7 @@ export function planInstall(existing: string | null, adapter: QueenAdapter, soul
     throw new InstallError(`${adapter.harness} has its seat ${adapter.seat === 'disabled' ? 'disabled' : 'restricted'}; enabling a chair is the repository owner's decision, not an install step`);
   }
   const text = existing ?? '';
-  const eol = detectEol(text);
+  const eol = (existing === null ? null : findBlock(existing)?.eol) ?? detectEol(text);
   const block = toBinary(renderBlock(adapter, soulPath, eol));
   const next = applyBlock(text, block, adapter.strategy, eol);
   if (existing === null) return { action: 'create', next };

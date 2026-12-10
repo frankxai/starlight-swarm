@@ -30,7 +30,7 @@ test('the block is exactly a pointer to the SOUL, not a copy of it', () => {
   assert.equal(
     renderBlock(adapter(), SOUL),
     [
-      '<!-- starlight-queen:start harness=codex sep=1 -->',
+      '<!-- starlight-queen:start harness=codex sep=lf -->',
       "When this session is placed into a swarm, read `/work/queen/SOUL.md` first. It holds the Queen's identity, her human gates and her first moves.",
       'Harness notes for codex: adapters/codex/ADAPTER.md. Do not copy the SOUL into this file.',
       '<!-- starlight-queen:end -->',
@@ -67,7 +67,7 @@ test('text after the block is also left alone when the block is replaced', () =>
 });
 
 test('install then remove returns the original exactly, whatever the trailing lines or line endings', () => {
-  for (const original of ['# A\n', '# A\n\n', '# A\n\n\n', 'one\r\ntwo\r\n', 'one\r\ntwo\r\n\r\n', '\n# starts blank\n']) {
+  for (const original of ['# A\n', '# A\n\n', '# A\n\n\n', 'one\r\ntwo\r\n', 'one\r\ntwo\r\n\r\n', '\n# starts blank\n', 'one\r\ntwo\n', 'one\ntwo\r\n']) {
     const installed = planInstall(original, adapter(), SOUL).next;
     assert.equal(removeBlock(installed), original, JSON.stringify(original));
   }
@@ -85,7 +85,7 @@ test('a profile header goes on top, and remove restores the profile exactly', ()
   const hermes = adapter({ harness: 'hermes', strategy: 'profile-header', instruction_target: 'profiles/<name>/SOUL.md' });
   for (const profile of ['# Profile\n', '\n# starts blank\n', '']) {
     const installed = planInstall(profile, hermes, SOUL).next;
-    assert.ok(installed.startsWith('<!-- starlight-queen:start harness=hermes sep=1 -->'));
+    assert.ok(installed.startsWith('<!-- starlight-queen:start harness=hermes sep=lf -->'));
     assert.equal(removeBlock(installed), profile, JSON.stringify(profile));
   }
 });
@@ -105,7 +105,7 @@ test('damaged markers are refused, never guessed at', () => {
   const one = planInstall(ORIGINAL, adapter(), SOUL).next;
   assert.throws(() => planInstall(one + one, adapter(), SOUL), /exactly one start and one end/);
   assert.throws(() => findBlock('<!-- starlight-queen:end -->\n<!-- starlight-queen:start harness=codex -->'), InstallError);
-  for (const mangled of ['<!-- starlight-queen:start-->', '<!--starlight-queen:end-->', '<!-- starlight-queen:start harness=Codex -->', '<!-- Starlight-Queen:START harness=codex -->']) {
+  for (const mangled of ['<!-- starlight-queen:start-->', '<!--starlight-queen:end-->', '<!-- starlight-queen:start harness=Codex -->', '<!-- Starlight-Queen:START harness=codex -->', '<!-- starlight-queen: start harness=codex -->', '<!-- starlight queen:end -->']) {
     assert.throws(() => planInstall(`${ORIGINAL}${mangled}\n`, adapter(), SOUL), /malformed/, mangled);
   }
 });
