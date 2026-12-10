@@ -7,8 +7,8 @@
   "seat": "executor",
   "second_queen": false,
   "capabilities": [
-    "Cron, Telegram and memory: the clock of the swarm",
-    "Per-profile skills and a profile SOUL header"
+    "Cron, Telegram and memory: the clock of the swarm (per the estate harness matrix; not exercised in a live session)",
+    "Per-profile skills and a profile SOUL header (per the estate harness matrix; not exercised in a live session)"
   ],
   "limitations": [
     "Does not dispatch and does not merge",
