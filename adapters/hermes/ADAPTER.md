@@ -12,8 +12,10 @@ Write a header into the profile SOUL file that points at `queen/SOUL.md`. The he
 
 ## What this harness brings
 
-- Cron, Telegram and memory: the clock of the swarm
-- Per-profile skills and a profile SOUL header
+Source: the estate harness matrix, 2026-12-10. None of these was exercised against a live session for this adapter.
+
+- Cron, Telegram and memory: the clock of the swarm (per the estate harness matrix; not exercised in a live session)
+- Per-profile skills and a profile SOUL header (per the estate harness matrix; not exercised in a live session)
 
 ## Limitations
 
