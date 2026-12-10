@@ -8,18 +8,19 @@
  * every byte round-trips whatever encoding the user's file has. The block is converted into the same
  * form before it is inserted. Line endings follow the file: CRLF files get CRLF, everything else LF.
  *
- * Install always adds exactly one blank line before the block and one line ending after it, and
- * remove takes away exactly that, so install then remove returns the original file.
+ * Install always adds exactly one blank line before the block and one line ending after it and marks
+ * the block with sep=1. Remove takes away exactly that for a marked block, so install then remove
+ * returns the original file. A block without sep=1 was written by hand: only the block itself goes.
  */
 
 import type { QueenAdapter } from './queen-adapter';
 
-const startMarker = (harness: string): string => `<!-- starlight-queen:start harness=${harness} -->`;
+const startMarker = (harness: string): string => `<!-- starlight-queen:start harness=${harness} sep=1 -->`;
 const END_MARKER = '<!-- starlight-queen:end -->';
-const START_EXACT = /<!-- starlight-queen:start harness=[a-z-]+ -->/g;
+const START_EXACT = /<!-- starlight-queen:start harness=[a-z-]+( sep=1)? -->/g;
 const END_EXACT = /<!-- starlight-queen:end -->/g;
-const START_LOOSE = /starlight-queen:start/g;
-const END_LOOSE = /starlight-queen:end/g;
+const START_LOOSE = /starlight-queen:start/gi;
+const END_LOOSE = /starlight-queen:end/gi;
 
 export class InstallError extends Error {}
 
@@ -41,6 +42,8 @@ export function renderBlock(adapter: QueenAdapter, soulPath: string, eol = '\n')
 interface Span {
   start: number;
   end: number;
+  /** True when the installer wrote this block, so it also added the separator that surrounds it. */
+  installed: boolean;
 }
 
 /** The one marked span in `text`, or null. Throws on anything that is not exactly one clean pair. */
@@ -59,7 +62,7 @@ export function findBlock(text: string): Span | null {
   const start = starts[0].index ?? 0;
   const end = (ends[0].index ?? 0) + ends[0][0].length;
   if (end <= start) throw new InstallError('the end marker comes before the start marker; fix the file by hand');
-  return { start, end };
+  return { start, end, installed: starts[0][1] !== undefined };
 }
 
 /** Insert or replace the block. Idempotent: applying the same block twice changes nothing. */
@@ -78,6 +81,7 @@ export function applyBlock(existing: string, block: string, strategy: QueenAdapt
 export function removeBlock(existing: string): string {
   const span = findBlock(existing);
   if (!span) return existing;
+  if (!span.installed) return existing.slice(0, span.start) + existing.slice(span.end);
   const eol = detectEol(existing);
   let before = existing.slice(0, span.start);
   let after = existing.slice(span.end);

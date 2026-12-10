@@ -4,11 +4,12 @@
  *   2. write the new content to a temporary file beside the target;
  *   3. re-read the target; if it changed since the first read, stop and replace nothing;
  *   4. rename the temporary file over the target in one step.
- * A failure at any point leaves the original file as it was. The check in step 3 narrows the
- * window for a concurrent edit; it cannot close it entirely, and says so.
+ * A failure at any point leaves the original file as it was. The check in step 3 narrows the window
+ * for a concurrent edit to the time between that read and the rename; no filesystem call closes it
+ * (git has the same window). Do not run an install while another program is writing the file.
  */
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { InstallError } from './queen-install';
 
@@ -18,7 +19,13 @@ export interface CommitHooks {
 }
 
 /** The target resolved through symlinks, so the real file is the one replaced. */
-export const realTarget = (target: string): string => (existsSync(target) ? realpathSync(target) : resolve(target));
+export function realTarget(target: string): string {
+  if (existsSync(target)) return realpathSync(target);
+  if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new InstallError(`${target} is a symlink to a file that does not exist; fix or remove the link first`);
+  }
+  return resolve(target);
+}
 
 /** The file as a binary string (every byte kept), or null when it does not exist. */
 export function readBinary(target: string): string | null {

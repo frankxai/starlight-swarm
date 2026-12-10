@@ -30,7 +30,7 @@ test('the block is exactly a pointer to the SOUL, not a copy of it', () => {
   assert.equal(
     renderBlock(adapter(), SOUL),
     [
-      '<!-- starlight-queen:start harness=codex -->',
+      '<!-- starlight-queen:start harness=codex sep=1 -->',
       "When this session is placed into a swarm, read `/work/queen/SOUL.md` first. It holds the Queen's identity, her human gates and her first moves.",
       'Harness notes for codex: adapters/codex/ADAPTER.md. Do not copy the SOUL into this file.',
       '<!-- starlight-queen:end -->',
@@ -85,7 +85,7 @@ test('a profile header goes on top, and remove restores the profile exactly', ()
   const hermes = adapter({ harness: 'hermes', strategy: 'profile-header', instruction_target: 'profiles/<name>/SOUL.md' });
   for (const profile of ['# Profile\n', '\n# starts blank\n', '']) {
     const installed = planInstall(profile, hermes, SOUL).next;
-    assert.ok(installed.startsWith('<!-- starlight-queen:start harness=hermes -->'));
+    assert.ok(installed.startsWith('<!-- starlight-queen:start harness=hermes sep=1 -->'));
     assert.equal(removeBlock(installed), profile, JSON.stringify(profile));
   }
 });
@@ -105,9 +105,14 @@ test('damaged markers are refused, never guessed at', () => {
   const one = planInstall(ORIGINAL, adapter(), SOUL).next;
   assert.throws(() => planInstall(one + one, adapter(), SOUL), /exactly one start and one end/);
   assert.throws(() => findBlock('<!-- starlight-queen:end -->\n<!-- starlight-queen:start harness=codex -->'), InstallError);
-  for (const mangled of ['<!-- starlight-queen:start-->', '<!--starlight-queen:end-->', '<!-- starlight-queen:start harness=Codex -->']) {
+  for (const mangled of ['<!-- starlight-queen:start-->', '<!--starlight-queen:end-->', '<!-- starlight-queen:start harness=Codex -->', '<!-- Starlight-Queen:START harness=codex -->']) {
     assert.throws(() => planInstall(`${ORIGINAL}${mangled}\n`, adapter(), SOUL), /malformed/, mangled);
   }
+});
+
+test('a block written by hand loses only itself on remove, never the lines around it', () => {
+  const handWritten = 'before\n\n<!-- starlight-queen:start harness=codex -->\nnote\n<!-- starlight-queen:end -->\n\nafter\n';
+  assert.equal(removeBlock(handWritten), 'before\n\n\n\nafter\n');
 });
 
 test('a disabled seat cannot be installed', () => {
@@ -219,6 +224,16 @@ test('the CLI refuses without a target, an unknown harness, and OpenCode', async
   assert.equal(opencode.code, 1);
   assert.match(opencode.err, /seat disabled/);
   assert.equal(existsSync(target), false, 'a refused install leaves no file behind');
+});
+
+test('a bad flag or an unreadable target is a clean exit 1, never a throw', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'queen-install-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bad = await queen('adapter', 'install', '--harness', 'codex', '--target', join(dir, 'x'), '--bogus');
+  assert.equal(bad.code, 1);
+  assert.match(bad.err, /^adapter: /m);
+  const missing = await queen('adapter', 'remove', '--target', join(dir, 'nope.md'));
+  assert.equal(missing.code, 1);
 });
 
 test('adapter list names every shipped harness and keeps OpenCode disabled', async () => {
