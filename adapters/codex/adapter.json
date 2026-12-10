@@ -1,0 +1,19 @@
+{
+  "schema_version": "starlight.queen-adapter.v1",
+  "harness": "codex",
+  "soul": "queen/SOUL.md",
+  "instruction_target": "~/.codex/AGENTS.md",
+  "strategy": "markdown-block",
+  "seat": "executor",
+  "second_queen": false,
+  "capabilities": [
+    "Points the harness at queen/SOUL.md through ~/.codex/AGENTS.md using a marker-bounded block",
+    "Intended role, an assumption to confirm in a live session: multi-file implementation in isolated worktrees, one writer each"
+  ],
+  "limitations": [
+    "The cloud lane needs a Codex environment per repository, and none is mapped for the repositories this adapter targets as of 2026-12-10",
+    "Merges only where the repository's own merge policy allows it",
+    "Approval policy and sandbox settings in ~/.codex/config.toml are preserved, never overwritten",
+    "This adapter text is checked by the conformance test only, not yet against a live Codex session"
+  ]
+}
