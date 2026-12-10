@@ -46,9 +46,12 @@ test('a first-time user can go from an empty directory to a verified receipt', a
     assert.equal(check.code, 0, check.err);
     assert.match(check.out, /complete Brief/);
 
+    const before = readFileSync(briefPath, 'utf8');
+    writeFileSync(briefPath, before + ' ');
     const again = await queen('init', dir);
     assert.equal(again.code, 0, again.err);
     assert.match(again.out, /exists:/, 'a second init must not overwrite');
+    assert.equal(readFileSync(briefPath, 'utf8'), before + ' ', 'the existing file is left exactly as it was');
   });
 
   await t.test('a broken brief is rejected with every problem named', async () => {
@@ -56,8 +59,10 @@ test('a first-time user can go from an empty directory to a verified receipt', a
     writeFileSync(bad, JSON.stringify({ id: 'x' }));
     const check = await queen('brief', 'check', bad);
     assert.equal(check.code, 1);
-    assert.match(check.err, /not dispatchable \(\d+ problems?\)/);
-    assert.match(check.err, /\n\s+- \S/, 'each problem is listed on its own line');
+    const stated = Number(/not dispatchable \((\d+) problems?\)/.exec(check.err)?.[1]);
+    const listed = check.err.split('\n').filter((l) => /^\s+- \S/.test(l)).length;
+    assert.ok(stated >= 1, 'the count is stated');
+    assert.equal(listed, stated, 'every stated problem is listed');
   });
 
   await t.test('routing answers, and a refused route exits non-zero', async () => {
