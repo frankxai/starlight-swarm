@@ -15,7 +15,8 @@
 
 import type { QueenAdapter } from './queen-adapter';
 
-const startMarker = (harness: string, eol: string): string => `<!-- starlight-queen:start harness=${harness} sep=${eol === '\r\n' ? 'crlf' : 'lf'} -->`;
+const startMarker = (harness: string, eol: string, withSep: boolean): string =>
+  `<!-- starlight-queen:start harness=${harness}${withSep ? ` sep=${eol === '\r\n' ? 'crlf' : 'lf'}` : ''} -->`;
 const END_MARKER = '<!-- starlight-queen:end -->';
 const START_EXACT = /<!-- starlight-queen:start harness=[a-z-]+( sep=(lf|crlf))? -->/g;
 const END_EXACT = /<!-- starlight-queen:end -->/g;
@@ -34,9 +35,9 @@ export function detectEol(text: string): string {
 }
 
 /** The lines between (and including) the markers, joined with `eol`. A pointer and a note, nothing more. */
-export function renderBlock(adapter: QueenAdapter, soulPath: string, eol = '\n'): string {
+export function renderBlock(adapter: QueenAdapter, soulPath: string, eol = '\n', withSep = true): string {
   return [
-    startMarker(adapter.harness, eol),
+    startMarker(adapter.harness, eol, withSep),
     `When this session is placed into a swarm, read \`${soulPath}\` first. It holds the Queen's identity, her human gates and her first moves.`,
     `Harness notes for ${adapter.harness}: adapters/${adapter.harness}/ADAPTER.md. Do not copy the SOUL into this file.`,
     END_MARKER,
@@ -112,8 +113,10 @@ export function planInstall(existing: string | null, adapter: QueenAdapter, soul
     throw new InstallError(`${adapter.harness} has its seat ${adapter.seat === 'disabled' ? 'disabled' : 'restricted'}; enabling a chair is the repository owner's decision, not an install step`);
   }
   const text = existing ?? '';
-  const eol = (existing === null ? null : findBlock(existing)?.eol) ?? detectEol(text);
-  const block = toBinary(renderBlock(adapter, soulPath, eol));
+  const found = existing === null ? null : findBlock(existing);
+  const eol = found?.eol ?? detectEol(text);
+  // Replacing a block that was written by hand keeps it a hand-written block, so remove will not strip lines the installer never added.
+  const block = toBinary(renderBlock(adapter, soulPath, eol, found ? found.installed : true));
   const next = applyBlock(text, block, adapter.strategy, eol);
   if (existing === null) return { action: 'create', next };
   if (next === existing) return { action: 'unchanged', next };

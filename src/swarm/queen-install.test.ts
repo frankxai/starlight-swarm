@@ -115,6 +115,17 @@ test('a block written by hand loses only itself on remove, never the lines aroun
   assert.equal(removeBlock(handWritten), 'before\n\n\n\nafter\n');
 });
 
+test('replacing a hand-written block and then removing it still loses nothing around it', () => {
+  const handWritten = 'before\n\n<!-- starlight-queen:start harness=codex -->\nold\n<!-- starlight-queen:end -->\n\nafter\n';
+  const replaced = planInstall(handWritten, adapter(), SOUL);
+  assert.equal(replaced.action, 'replace');
+  assert.ok(replaced.next.startsWith('before\n\n<!-- starlight-queen:start harness=codex -->') && replaced.next.endsWith('\n\nafter\n'));
+  assert.ok(!replaced.next.includes('sep='), 'it stays a hand-written block');
+  assert.equal(removeBlock(replaced.next), 'before\n\n\n\nafter\n');
+  const again = planInstall(replaced.next, adapter(), SOUL);
+  assert.equal(again.action, 'unchanged');
+});
+
 test('a disabled seat cannot be installed', () => {
   assert.throws(() => planInstall(ORIGINAL, adapter({ harness: 'opencode', seat: 'disabled', instruction_target: '~/.config/opencode/AGENTS.md' }), SOUL), /seat disabled/);
 });
