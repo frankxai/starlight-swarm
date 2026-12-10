@@ -7,8 +7,8 @@
   "seat": "disabled",
   "second_queen": false,
   "capabilities": [
-    "Non-secret filler cards the dispatch table already names (per the estate harness matrix; not exercised in a live session)",
-    "Oh My OpenCode presets, kept as data for that filler lane (per the estate harness matrix; not exercised in a live session)"
+    "Points the harness at queen/SOUL.md through ~/.config/opencode/AGENTS.md using a marker-bounded block, only if the owner enables the seat",
+    "Intended role, an assumption to confirm in a live session: non-secret filler work only"
   ],
   "limitations": [
     "Disabled as chair. Enabling it is the repository owner's decision, not a test result",
