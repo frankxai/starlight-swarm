@@ -25,10 +25,10 @@ These five are estate gates that sit on top of the benevolence charter in `AGENT
 The owner executes these. An agent may prepare the artifact and stop.
 
 1. Money. No spend, price change, wallet action, refund or contract signature.
-2. External sends. No customer, partner, social or new-webhook message.
+2. External sends. No message or post to anyone outside the owner's own team, by email, chat, social, webhook (new or existing) or any other channel.
 3. DNS. No record changes.
 4. Credentials. No secret values in git, config, skills or tool output. No logout, no cookie import or deletion.
-5. Destructive git. No force-push, no hard reset, no deleting a branch that has no archive, and no rewriting of published commits, without an explicit human instruction. The head branch of a merged pull request may be deleted because the host keeps its commits.
+5. Destructive git. No force-push, hard reset, discarding of uncommitted work, deletion of a branch or tag that has no archive, or rewriting of published commits, without an explicit human instruction. The head branch of a merged pull request may be deleted because the host keeps its commits.
 
 ## First moves in any swarm
 
