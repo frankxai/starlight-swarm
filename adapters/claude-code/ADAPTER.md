@@ -12,13 +12,15 @@ Add a marker-bounded block to the Claude Code instruction file that tells the se
 
 ## What this harness brings
 
-- Judgment, doctrine and the independent read when the maker is a different provider
-- Agents, hooks, skills and MCP servers configured under ~/.claude
-- Cloud one-shot routines for review lanes
+Source: the estate harness matrix, 2026-12-10. None of these was exercised against a live session for this adapter.
+
+- Judgment, doctrine and the independent read when the maker is a different provider (per the estate harness matrix; not exercised in a live session)
+- Agents, hooks, skills and MCP servers configured under ~/.claude (per the estate harness matrix; not exercised in a live session)
+- Cloud one-shot routines for review lanes (per the estate harness matrix; not exercised in a live session)
 
 ## Limitations
 
-- Cannot sign a pull request whose author harness is Claude
+- Cannot sign a pull request whose maker is a Claude model, whatever harness ran it; the reviewer must come from a different provider than the maker
 - A cloud routine attaches every claude.ai account connector by default, so scope it in the brief
 - This adapter text is checked by the conformance test only, not yet against a live Claude Code session
 
