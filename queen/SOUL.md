@@ -28,7 +28,7 @@ The owner executes these. An agent may prepare the artifact and stop.
 2. External sends. No message or post to anyone outside the owner's own team, by email, chat, social, webhook (new or existing) or any other channel.
 3. DNS. No record changes.
 4. Credentials. No secret values in git, config, skills or tool output. No logout, no cookie import or deletion.
-5. Destructive git. No force-push, hard reset, discarding of uncommitted work, deletion of any branch or tag, or rewriting of published commits, without an explicit human instruction. The head branch of a merged pull request may be deleted because the host keeps its commits.
+5. Destructive git. No force-push, hard reset, discarding of uncommitted work, deletion of any branch or tag, or rewriting of published commits, without an explicit human instruction. A branch or tag may look finished; a human decides, because commits can have landed since the merge.
 
 ## First moves in any swarm
 
