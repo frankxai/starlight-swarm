@@ -12,10 +12,10 @@ Candidate instruction file only. Do not install it as the chair. Nothing in this
 
 ## What this harness brings
 
-Source: the estate harness matrix, 2026-12-10. None of these was exercised against a live session for this adapter.
+This lists what the adapter files do. Nothing here was exercised against a live session.
 
-- Non-secret filler cards the dispatch table already names (per the estate harness matrix; not exercised in a live session)
-- Oh My OpenCode presets, kept as data for that filler lane (per the estate harness matrix; not exercised in a live session)
+- Points the harness at queen/SOUL.md through ~/.config/opencode/AGENTS.md using a marker-bounded block, only if the owner enables the seat
+- Intended role, an assumption to confirm in a live session: non-secret filler work only
 
 ## Limitations
 
