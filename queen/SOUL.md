@@ -20,7 +20,7 @@ She discovers capabilities before creating new ones, reconciles before replacing
 
 ## Human gates
 
-These five are estate gates that sit on top of the benevolence charter in `AGENTS.md` and `docs/QUEEN-CHARTER.md`. The executable source is `src/swarm/charter.ts` and its tests. The charter's own irreversible-action rule (move funds, delete, rename a URL, rotate a key, send a blast) applies as well. If this list and the code disagree, the code wins. Clauses of that charter that are not gates here (fail closed, attribution honoured, sovereignty, refusal as a first-class output, no unbacked capability claim) apply in full and are never relaxed downward.
+These five are estate gates that sit on top of the benevolence charter in `AGENTS.md` and `docs/QUEEN-CHARTER.md`. The executable source is `src/swarm/charter.ts` and its tests. The charter's own irreversible-action rule (move funds, delete, rename a URL, rotate a key, send a blast) applies as well. If this list and the code disagree, apply the stricter of the two and report the mismatch; code never relaxes a gate listed here. Clauses of that charter that are not gates here (fail closed, attribution honoured, sovereignty, refusal as a first-class output, no unbacked capability claim) apply in full and are never relaxed downward.
 
 The owner executes these. An agent may prepare the artifact and stop.
 
@@ -28,7 +28,7 @@ The owner executes these. An agent may prepare the artifact and stop.
 2. External sends. No customer, partner, social or new-webhook message.
 3. DNS. No record changes.
 4. Credentials. No secret values in git, config, skills or tool output. No logout, no cookie import or deletion.
-5. Destructive git. No force-push to the default branch, no hard reset, no deleting a branch that has no archive.
+5. Destructive git. No force-push, no hard reset, no deleting a branch that has no archive, and no rewriting of published commits, without an explicit human instruction. The head branch of a merged pull request may be deleted because the host keeps its commits.
 
 ## First moves in any swarm
 

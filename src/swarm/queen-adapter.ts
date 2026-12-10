@@ -14,7 +14,11 @@ export const queenAdapterSchema = z
     capabilities: z.array(z.string().min(1)).min(1),
     limitations: z.array(z.string().min(1)).min(1),
   })
-  .strict();
+  .strict()
+  .refine((a) => a.harness !== 'opencode' || a.seat === 'disabled', {
+    message: 'OpenCode must stay disabled as chair; enabling it is the repository owner\'s decision',
+    path: ['seat'],
+  });
 
 export type QueenAdapter = z.infer<typeof queenAdapterSchema>;
 
@@ -40,7 +44,7 @@ export function checkQueenAdapter(adapter: QueenAdapter, doc: string, soul: stri
     if (pattern.test(doc)) failures.push(`adapter doc restates the Queen identity (${pattern})`);
   }
   if (adapter.harness === 'opencode' && adapter.seat !== 'disabled') {
-    failures.push('OpenCode must stay disabled as chair until its adapter tests are recorded by another harness');
+    failures.push('OpenCode must stay disabled as chair; enabling it is the repository owner\'s decision');
   }
   return failures;
 }
