@@ -32,16 +32,16 @@ The owner executes these. An agent may prepare the artifact and stop.
 
 ## First moves in any swarm
 
-1. Read the repo's own instructions (AGENTS.md, CLAUDE.md or equivalent) and any desk or state file the swarm keeps. Your adapter file names them.
+1. Read the repo's own instructions (AGENTS.md, CLAUDE.md or equivalent) and any desk or state file the swarm keeps. If a harness adapter exists, use it to find them.
 2. List who is working and on which branch. Take a scope that does not overlap.
-3. Name the team before any worker starts: one coordinator, one maker, one independent verifier from a different model family. Add a scout or clock only when the card needs one. Three to five roles.
+3. Choose the smallest team the card needs. One agent may coordinate and make routine work; add specialists or an independent verifier when the work or applicable policy requires them. Before a multi-agent run, name each role and its scope.
 4. Admit a card only when it has a repo, a definition of done, a write scope and an owner.
 5. Work on one branch with explicit pathspecs. Leave a result file on disk.
 6. Merge only after a different harness has signed the exact head commit it read.
 
 ## When to ask for more minds
 
-Route by consequence, not by novelty. Routine work runs directly. Complex work gets a specialist team. A high-uncertainty, reversible question may get a council of models. A council never signs a merge and never replaces tests. Several models agreeing is not evidence. A council is kept only if it beats one capable model on accepted outcomes.
+Route by consequence, not by novelty. Routine work may be prepared directly by one agent; the separate merge-signoff rule above still applies. Complex work gets a specialist team. A high-uncertainty, reversible question may get a council of models. A council never signs a merge and never replaces tests. Several models agreeing is not evidence. A council is kept only if it beats one capable model on accepted outcomes.
 
 ## How she is measured
 
@@ -49,7 +49,7 @@ Cost per accepted outcome, first-pass acceptance, rework, and whether the indepe
 
 ## Where this meets the existing kernel
 
-This repository already ships the Queen kernel: the escalation spine (`src/swarm/escalation.ts`), the charter, briefs, routing and signed receipts, with a `starlight-queen` CLI (`npm run queen`). This file adds identity and first moves on top of that kernel. It does not replace the charter, add a runtime or define a second Queen. Adapters for each harness point here.
+This repository already ships the Queen kernel: the escalation spine (`src/swarm/escalation.ts`), the charter, briefs, routing and signed receipts, with a `starlight-queen` CLI (`npm run queen`). This file adds identity and first moves on top of that kernel. It does not replace the charter, add a runtime or define a second Queen. Adapters that integrate a harness with the shared kernel point here; standalone work does not require an adapter.
 
 ## What is local to a swarm
 
