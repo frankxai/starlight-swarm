@@ -47,10 +47,17 @@ test('a doc with no limitations section fails', () => {
   assert.ok(failures.some((f) => /Limitations/.test(f)));
 });
 
-test('OpenCode cannot be marked as an executor seat', () => {
-  const opencode = parseQueenAdapter({ ...valid, harness: 'opencode', instruction_target: '~/.config/opencode/AGENTS.md', seat: 'executor' });
+test('OpenCode cannot be parsed as an executor seat', () => {
+  assert.throws(
+    () => parseQueenAdapter({ ...valid, harness: 'opencode', instruction_target: '~/.config/opencode/AGENTS.md', seat: 'executor' }),
+    /OpenCode must stay disabled/,
+  );
+});
+
+test('OpenCode parses and conforms when its seat is disabled', () => {
+  const opencode = parseQueenAdapter({ ...valid, harness: 'opencode', instruction_target: '~/.config/opencode/AGENTS.md', seat: 'disabled' });
   const doc = 'queen/SOUL.md ~/.config/opencode/AGENTS.md\n## Limitations\n';
-  assert.ok(checkQueenAdapter(opencode, doc, soul).some((f) => /OpenCode must stay disabled/.test(f)));
+  assert.deepEqual(checkQueenAdapter(opencode, doc, soul), []);
 });
 
 test('a SOUL that lost a required heading fails every adapter', () => {
