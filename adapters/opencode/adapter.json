@@ -1,0 +1,19 @@
+{
+  "schema_version": "starlight.queen-adapter.v1",
+  "harness": "opencode",
+  "soul": "queen/SOUL.md",
+  "instruction_target": "~/.config/opencode/AGENTS.md",
+  "strategy": "markdown-block",
+  "seat": "disabled",
+  "second_queen": false,
+  "capabilities": [
+    "Points the harness at queen/SOUL.md through ~/.config/opencode/AGENTS.md using a marker-bounded block, only if the owner enables the seat",
+    "Intended role, an assumption to confirm in a live session: non-secret filler work only"
+  ],
+  "limitations": [
+    "Disabled as chair. Enabling it is the repository owner's decision, not a test result",
+    "Never handles a secret, money, vault, identity or canon card",
+    "A global skill vector for OpenCode is unproven",
+    "This adapter text is checked by the conformance test only, not yet against a live OpenCode session"
+  ]
+}
