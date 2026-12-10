@@ -53,7 +53,11 @@ export async function adapterCommand(rest: string[], io: CliIo): Promise<number>
           const plan = planInstall(existing, loadAdapter(values.harness), soul);
           next = plan.next;
           summary = plan.action;
-          if (!values.write) io.out(renderBlock(loadAdapter(values.harness), soul));
+          if (!values.write) {
+            // Shown without the sep= tag on purpose: that tag is the installer's claim that it added the lines around the block, and a copy of this preview must not make the claim.
+            io.out(renderBlock(loadAdapter(values.harness), soul, '\n', false));
+            io.out('(the written marker also records the line ending the installer used)');
+          }
         } else {
           if (existing === null) { io.err(`cannot read ${target}`); return 1; }
           next = removeBlock(existing);

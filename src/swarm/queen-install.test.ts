@@ -138,6 +138,16 @@ test('a profile header may be added to a file with no final newline, and remove 
   assert.equal(removeBlock(installed), '# Profile, no newline');
 });
 
+test('a copy of the dry-run preview is a hand-written block and loses nothing around it', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'queen-install-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dry = await queen('adapter', 'install', '--harness', 'codex', '--target', join(dir, 'AGENTS.md'));
+  assert.ok(!dry.out.includes('sep='), 'the preview carries no ownership tag');
+  const preview = dry.out.split('\n').filter((l) => !l.startsWith('(the written') && !l.startsWith('install:') && !l.startsWith('dry run'));
+  const pasted = 'before\n\n' + preview.join('\n') + '\nafter\n';
+  assert.equal(removeBlock(pasted), 'before\n\n\nafter\n');
+});
+
 test('a disabled seat cannot be installed', () => {
   assert.throws(() => planInstall(ORIGINAL, adapter({ harness: 'opencode', seat: 'disabled', instruction_target: '~/.config/opencode/AGENTS.md' }), SOUL), /seat disabled/);
 });

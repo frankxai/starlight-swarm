@@ -17,7 +17,7 @@ starlight-queen adapter remove  --target ~/.codex/AGENTS.md --write
 - **A backup first.** The exact bytes read are saved to `<file>.bak` (or `.bak.1`, `.bak.2`; an existing backup is never overwritten) before anything changes.
 - **All or nothing.** The new content goes to a temporary file, the target is re-read to confirm it has not changed, and the temporary file is renamed over it.
 - **Idempotent.** Installing twice changes nothing. A changed SOUL path updates the block in place.
-- **Remove restores the file.** For a block this installer wrote (its start marker carries `sep=lf` or `sep=crlf`, the line ending it used), remove takes away the block and the one blank line and line ending install added. A block written by hand loses only itself.
+- **Remove restores the file.** For a block this installer wrote (its start marker carries `sep=lf` or `sep=crlf`, the line ending it used), remove takes away the block and the one blank line and line ending install added. A block written by hand, including one copied from the dry-run preview (which carries no `sep=` tag), loses only itself. Do not type `sep=` into a block yourself; it is the installer's claim that it added the lines around it.
 - **Refuses what it cannot do safely:** damaged or repeated markers (case variants included), an append install into a non-empty file with no final newline (a profile header has no such limit), a marker quoted inside ordinary text rather than standing on its own line, a symlink to a missing file, and any harness whose seat is `disabled` (OpenCode).
 
 ## Known limits
