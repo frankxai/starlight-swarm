@@ -96,6 +96,13 @@ test('a missing file is created with just the block', () => {
   assert.ok(findBlock(plan.next));
 });
 
+test('text a user adds after a created file survives remove, including a leading blank line', () => {
+  const created = planInstall(null, adapter(), SOUL).next;
+  assert.equal(removeBlock(created), '');
+  const edited = created + '\n# Notes\n';
+  assert.equal(removeBlock(edited), '\n# Notes\n');
+});
+
 test('a file with no final newline is refused rather than reshaped', () => {
   assert.throws(() => planInstall('no newline at the end', adapter(), SOUL), /does not end with a newline/);
 });

@@ -79,7 +79,8 @@ export function findBlock(text: string): Span | null {
 export function applyBlock(existing: string, block: string, strategy: QueenAdapter['strategy'], eol: string): string {
   const span = findBlock(existing);
   if (span) return existing.slice(0, span.start) + block + existing.slice(span.end);
-  if (existing === '') return block + eol;
+  // An empty file gets the same layout as a header install, so remove can always take exactly two line endings after the block and never one the user added.
+  if (existing === '') return block + eol + eol;
   if (strategy === 'profile-header') return block + eol + eol + existing;
   if (!existing.endsWith('\n')) {
     throw new InstallError('the file does not end with a newline; add one first, the installer will not change your text');
