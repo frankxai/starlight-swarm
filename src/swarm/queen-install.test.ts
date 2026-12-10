@@ -112,7 +112,7 @@ test('damaged markers are refused, never guessed at', () => {
   const one = planInstall(ORIGINAL, adapter(), SOUL).next;
   assert.throws(() => planInstall(one + one, adapter(), SOUL), /exactly one start and one end/);
   assert.throws(() => findBlock('<!-- starlight-queen:end -->\n<!-- starlight-queen:start harness=codex -->'), InstallError);
-  for (const mangled of ['<!-- starlight-queen:start-->', '<!--starlight-queen:end-->', '<!-- starlight-queen:start harness=Codex -->', '<!-- Starlight-Queen:START harness=codex -->', '<!-- starlight-queen: start harness=codex -->', '<!-- starlight queen:end -->']) {
+  for (const mangled of ['<!-- starlight-queen:start-->', '<!--starlight-queen:end-->', '<!-- starlight-queen:start harness=Codex -->', '<!-- Starlight-Queen:START harness=codex -->', '<!-- starlight-queen: start harness=codex -->', '<!-- starlight queen:end -->', '<!-- starlight-queen:star harness=codex sep=lf -->', '<!-- starlight-queen: -->']) {
     assert.throws(() => planInstall(`${ORIGINAL}${mangled}\n`, adapter(), SOUL), /malformed/, mangled);
   }
 });

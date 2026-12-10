@@ -22,8 +22,8 @@ const END_MARKER = '<!-- starlight-queen:end -->';
 // search below but not by these, so the file is refused instead of a stretch of user text being replaced.
 const START_EXACT = /^<!-- starlight-queen:start harness=[a-z-]+( sep=(lf|crlf))? -->(?=\r?$)/gm;
 const END_EXACT = /^<!-- starlight-queen:end -->(?=\r?$)/gm;
-const START_LOOSE = /starlight[-_ ]?queen\s*:\s*start/gi;
-const END_LOOSE = /starlight[-_ ]?queen\s*:\s*end/gi;
+// Any use of the marker namespace, whatever follows the colon, so truncated or mangled markers are caught too.
+const NAMESPACE = /starlight[-_ ]?queen\s*:/gi;
 
 export class InstallError extends Error {}
 
@@ -57,12 +57,11 @@ interface Span {
 
 /** The one marked span in `text`, or null. Throws on anything that is not exactly one clean pair. */
 export function findBlock(text: string): Span | null {
-  const looseStarts = (text.match(START_LOOSE) ?? []).length;
-  const looseEnds = (text.match(END_LOOSE) ?? []).length;
-  if (looseStarts === 0 && looseEnds === 0) return null;
+  const mentions = (text.match(NAMESPACE) ?? []).length;
+  if (mentions === 0) return null;
   const starts = [...text.matchAll(START_EXACT)];
   const ends = [...text.matchAll(END_EXACT)];
-  if (starts.length !== looseStarts || ends.length !== looseEnds) {
+  if (starts.length + ends.length !== mentions) {
     throw new InstallError('a Queen marker is present but malformed; fix the file by hand');
   }
   if (starts.length !== 1 || ends.length !== 1) {
