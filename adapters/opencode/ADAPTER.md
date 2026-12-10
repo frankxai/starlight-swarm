@@ -12,12 +12,14 @@ Candidate instruction file only. Do not install it as the chair. Nothing in this
 
 ## What this harness brings
 
-- Non-secret filler cards the dispatch table already names
-- Oh My OpenCode presets, kept as data for that filler lane
+Source: the estate harness matrix, 2026-12-10. None of these was exercised against a live session for this adapter.
+
+- Non-secret filler cards the dispatch table already names (per the estate harness matrix; not exercised in a live session)
+- Oh My OpenCode presets, kept as data for that filler lane (per the estate harness matrix; not exercised in a live session)
 
 ## Limitations
 
-- Disabled as chair until adapter tests are green and recorded by a harness that did not write the adapter
+- Disabled as chair. Enabling it is the repository owner's decision, not a test result
 - Never handles a secret, money, vault, identity or canon card
 - A global skill vector for OpenCode is unproven
 - This adapter text is checked by the conformance test only, not yet against a live OpenCode session
