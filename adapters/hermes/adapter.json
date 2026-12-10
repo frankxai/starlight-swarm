@@ -7,8 +7,8 @@
   "seat": "executor",
   "second_queen": false,
   "capabilities": [
-    "Cron, Telegram and memory: the clock of the swarm (per the estate harness matrix; not exercised in a live session)",
-    "Per-profile skills and a profile SOUL header (per the estate harness matrix; not exercised in a live session)"
+    "Points the harness at queen/SOUL.md through profiles/<name>/SOUL.md using a profile header",
+    "Intended role, an assumption to confirm in a live session: the clock of the swarm; this adapter enables no schedule"
   ],
   "limitations": [
     "Does not dispatch and does not merge",
