@@ -18,8 +18,10 @@ import type { QueenAdapter } from './queen-adapter';
 const startMarker = (harness: string, eol: string, withSep: boolean): string =>
   `<!-- starlight-queen:start harness=${harness}${withSep ? ` sep=${eol === '\r\n' ? 'crlf' : 'lf'}` : ''} -->`;
 const END_MARKER = '<!-- starlight-queen:end -->';
-const START_EXACT = /<!-- starlight-queen:start harness=[a-z-]+( sep=(lf|crlf))? -->/g;
-const END_EXACT = /<!-- starlight-queen:end -->/g;
+// Markers count only as whole lines. A marker quoted inside prose or a code span is found by the loose
+// search below but not by these, so the file is refused instead of a stretch of user text being replaced.
+const START_EXACT = /^<!-- starlight-queen:start harness=[a-z-]+( sep=(lf|crlf))? -->(?=\r?$)/gm;
+const END_EXACT = /^<!-- starlight-queen:end -->(?=\r?$)/gm;
 const START_LOOSE = /starlight[-_ ]?queen\s*:\s*start/gi;
 const END_LOOSE = /starlight[-_ ]?queen\s*:\s*end/gi;
 

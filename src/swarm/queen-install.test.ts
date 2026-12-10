@@ -126,6 +126,18 @@ test('replacing a hand-written block and then removing it still loses nothing ar
   assert.equal(again.action, 'unchanged');
 });
 
+test('a marker quoted inside ordinary text is refused, not treated as a live block', () => {
+  const prose = 'Docs: start with `<!-- starlight-queen:start harness=codex -->` and finish with `<!-- starlight-queen:end -->`.\nMore text.\n';
+  assert.throws(() => planInstall(prose, adapter(), SOUL), /malformed/);
+  assert.throws(() => removeBlock(prose), /malformed/);
+});
+
+test('a profile header may be added to a file with no final newline, and remove restores it', () => {
+  const hermes = adapter({ harness: 'hermes', strategy: 'profile-header', instruction_target: 'profiles/<name>/SOUL.md' });
+  const installed = planInstall('# Profile, no newline', hermes, SOUL).next;
+  assert.equal(removeBlock(installed), '# Profile, no newline');
+});
+
 test('a disabled seat cannot be installed', () => {
   assert.throws(() => planInstall(ORIGINAL, adapter({ harness: 'opencode', seat: 'disabled', instruction_target: '~/.config/opencode/AGENTS.md' }), SOUL), /seat disabled/);
 });
