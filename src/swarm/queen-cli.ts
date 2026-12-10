@@ -22,6 +22,7 @@ import { DOMAIN_GENERAL_IDS, GENERALS_SOURCE, isDomainGeneralId } from './genera
 import type { SwarmModelTier } from './generals';
 import { ModelRouter } from './router';
 import { verifyLedger } from './receipts';
+import { adapterCommand } from './queen-adapter-cli';
 import { collectSignals, rankMoves, renderBoard, signalsProblems } from './evolve';
 import type { EvolveSignals, EvolveTargets } from './evolve';
 
@@ -38,6 +39,10 @@ const HELP = `${CLI_NAME} — Starlight Queen kernel (open, MIT). Verifies, rout
   ${CLI_NAME} classify --kind k --stream s [--amount n --cap n --moves-money --irreversible --cross-stream]
   ${CLI_NAME} receipt verify <ledger.jsonl> --key <public.pem>[,<public.pem>]
   ${CLI_NAME} generals                         list the Domain Generals and their source commit
+  ${CLI_NAME} adapter list                     the harness adapters and where each reads its instructions
+  ${CLI_NAME} adapter install --harness h --target <file> [--soul f] [--write]
+  ${CLI_NAME} adapter remove --target <file> [--write]
+                                               put or take the Queen pointer block in an instruction file; a dry run unless --write
 
 Generals: ${DOMAIN_GENERAL_IDS.join(', ')}
 Not here: run / watch. Dispatch lives in the queen-ops hooks pack and the private controller.`;
@@ -75,6 +80,9 @@ export async function main(argv: string[], io: CliIo = { out: console.log, err: 
   }
 
   switch (cmd) {
+    case 'adapter':
+      return adapterCommand(rest, io);
+
     case 'generals': {
       for (const id of DOMAIN_GENERAL_IDS) io.out(id);
       io.out(`source: ${GENERALS_SOURCE.repo}@${GENERALS_SOURCE.commit.slice(0, 12)} ${GENERALS_SOURCE.path}`);
