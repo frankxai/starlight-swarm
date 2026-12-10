@@ -13,7 +13,7 @@
   "limitations": [
     "Does not dispatch and does not merge",
     "The profile SOUL header is a projection of queen/SOUL.md; edit the queen file and do not fork a second soul into the profile",
-    "The existing Hermes hand adapter compiles disabled jobs only; this adapter enables no schedule and registers no cron",
+    "This adapter enables no schedule and registers no cron. For how scheduled Hand jobs are compiled, read `src/swarm/hermes-hand-adapter.ts` and its test; this adapter does not rely on or re-verify that behaviour",
     "This adapter text is checked by the conformance test only, not yet against a live Hermes profile"
   ]
 }
