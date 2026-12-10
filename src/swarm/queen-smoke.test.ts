@@ -47,6 +47,7 @@ test('a first-time user can go from an empty directory to a verified receipt', a
     assert.match(check.out, /complete Brief/);
 
     const again = await queen('init', dir);
+    assert.equal(again.code, 0, again.err);
     assert.match(again.out, /exists:/, 'a second init must not overwrite');
   });
 
@@ -55,17 +56,26 @@ test('a first-time user can go from an empty directory to a verified receipt', a
     writeFileSync(bad, JSON.stringify({ id: 'x' }));
     const check = await queen('brief', 'check', bad);
     assert.equal(check.code, 1);
-    assert.match(check.err, /not dispatchable/);
+    assert.match(check.err, /not dispatchable \(\d+ problems?\)/);
+    assert.match(check.err, /\n\s+- \S/, 'each problem is listed on its own line');
   });
 
   await t.test('routing answers, and a refused route exits non-zero', async () => {
-    const ok = await queen('route', '--general', 'starlight-hermes');
+    const ok = await queen('route', '--general', 'starlight-hermes', '--json');
     assert.equal(ok.code, 0, ok.err);
-    assert.match(ok.out, /model\s+:/);
+    assert.ok((JSON.parse(ok.out) as { usedModel?: string }).usedModel);
 
-    const allDown = await queen('route', '--general', 'starlight-hermes', '--unavailable',
-      'gemini-2.5-flash,deepseek-v3.2,claude-opus-4-6,claude-sonnet-4-6');
-    assert.ok([0, 2].includes(allDown.code), 'route exits 0 when answered, 2 when refused');
+    // Take down whichever model the router picks, one at a time, until nothing is left.
+    // The router must end in a refusal (exit 2), never in an answer it cannot back.
+    const down: string[] = [];
+    let last = ok;
+    for (let i = 0; i < 12 && last.code === 0; i += 1) {
+      const answered = JSON.parse(last.out) as { usedModel?: string };
+      assert.ok(answered.usedModel, 'an answered route names its model');
+      down.push(answered.usedModel);
+      last = await queen('route', '--general', 'starlight-hermes', '--json', '--unavailable', down.join(','));
+    }
+    assert.equal(last.code, 2, `with ${down.length} model(s) down the route must be refused with exit 2, got ${last.code}`);
 
     const unknown = await queen('route', '--general', 'not-a-general');
     assert.equal(unknown.code, 1);
@@ -109,6 +119,10 @@ test('a first-time user can go from an empty directory to a verified receipt', a
     assert.equal(good.code, 0, good.err);
     assert.match(good.out, /1\/1 receipts verified/);
 
+    const noKey = await queen('receipt', 'verify', ledger);
+    assert.equal(noKey.code, 1, 'a valid ledger still must not verify without a trusted key');
+    assert.match(noKey.err, /needs --key/);
+
     const tampered = JSON.parse(line) as { payload: string };
     const payload = JSON.parse(Buffer.from(tampered.payload, 'base64').toString('utf8')) as { verdict: string };
     payload.verdict = 'FAIL';
@@ -118,7 +132,5 @@ test('a first-time user can go from an empty directory to a verified receipt', a
     assert.equal(bad.code, 1, 'an edited receipt must not verify');
     assert.match(bad.err, /FAIL/);
 
-    const noKey = await queen('receipt', 'verify', ledger);
-    assert.equal(noKey.code, 1, 'verification without a trusted key must not pass');
   });
 });
