@@ -12,11 +12,10 @@ Add a marker-bounded block to the Codex instruction file that tells the session 
 
 ## What this harness brings
 
-Source: the estate harness matrix, 2026-12-10. None of these was exercised against a live session for this adapter.
+This lists what the adapter files do. Nothing here was exercised against a live session.
 
-- Multi-file implementation on codex/<scope> branches (per the estate harness matrix; not exercised in a live session)
-- Isolated worktrees, one writer each (per the estate harness matrix; not exercised in a live session)
-- Repository instructions in AGENTS.md and skills (per the estate harness matrix; not exercised in a live session)
+- Points the harness at queen/SOUL.md through ~/.codex/AGENTS.md using a marker-bounded block
+- Intended role, an assumption to confirm in a live session: multi-file implementation in isolated worktrees, one writer each
 
 ## Limitations
 
