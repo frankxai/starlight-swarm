@@ -12,14 +12,16 @@ Add a marker-bounded block to the Codex instruction file that tells the session 
 
 ## What this harness brings
 
-- Multi-file implementation on codex/<scope> branches
-- Isolated worktrees, one writer each
-- Repository instructions in AGENTS.md and skills
+Source: the estate harness matrix, 2026-12-10. None of these was exercised against a live session for this adapter.
+
+- Multi-file implementation on codex/<scope> branches (per the estate harness matrix; not exercised in a live session)
+- Isolated worktrees, one writer each (per the estate harness matrix; not exercised in a live session)
+- Repository instructions in AGENTS.md and skills (per the estate harness matrix; not exercised in a live session)
 
 ## Limitations
 
-- The cloud lane needs a Codex environment per repository, and none is mapped for starlight-swarm or starlight-command as of 2026-12-10
-- Merges only in trees Codex owns (estate AGENTS.md section 5e)
+- The cloud lane needs a Codex environment per repository, and none is mapped for the repositories this adapter targets as of 2026-12-10
+- Merges only where the repository's own merge policy allows it
 - Approval policy and sandbox settings in ~/.codex/config.toml are preserved, never overwritten
 - This adapter text is checked by the conformance test only, not yet against a live Codex session
 
