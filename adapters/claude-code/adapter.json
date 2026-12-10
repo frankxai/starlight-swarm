@@ -1,0 +1,18 @@
+{
+  "schema_version": "starlight.queen-adapter.v1",
+  "harness": "claude-code",
+  "soul": "queen/SOUL.md",
+  "instruction_target": "~/.claude/CLAUDE.md",
+  "strategy": "markdown-block",
+  "seat": "executor",
+  "second_queen": false,
+  "capabilities": [
+    "Points the harness at queen/SOUL.md through ~/.claude/CLAUDE.md using a marker-bounded block",
+    "Intended role, an assumption to confirm in a live session: scoped lookups and the independent read when the maker is a different provider"
+  ],
+  "limitations": [
+    "Cannot sign a pull request whose maker is a Claude model, whatever harness ran it; the reviewer must come from a different provider than the maker",
+    "A cloud routine may attach account connectors; check its current behaviour and scope it in the brief",
+    "This adapter text is checked by the conformance test only, not yet against a live Claude Code session"
+  ]
+}
