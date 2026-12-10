@@ -1,0 +1,19 @@
+{
+  "schema_version": "starlight.queen-adapter.v1",
+  "harness": "hermes",
+  "soul": "queen/SOUL.md",
+  "instruction_target": "profiles/<name>/SOUL.md",
+  "strategy": "profile-header",
+  "seat": "executor",
+  "second_queen": false,
+  "capabilities": [
+    "Cron, Telegram and memory: the clock of the swarm",
+    "Per-profile skills and a profile SOUL header"
+  ],
+  "limitations": [
+    "Does not dispatch and does not merge",
+    "The profile SOUL header is a projection of queen/SOUL.md; edit the queen file and do not fork a second soul into the profile",
+    "The existing Hermes hand adapter compiles disabled jobs only; this adapter enables no schedule and registers no cron",
+    "This adapter text is checked by the conformance test only, not yet against a live Hermes profile"
+  ]
+}
