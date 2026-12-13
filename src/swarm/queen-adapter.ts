@@ -5,7 +5,7 @@ export const QUEEN_SOUL_PATH = 'queen/SOUL.md';
 export const queenAdapterSchema = z
   .object({
     schema_version: z.literal('starlight.queen-adapter.v1'),
-    harness: z.enum(['opencode', 'claude-code', 'codex', 'hermes']),
+    harness: z.enum(['opencode', 'claude-code', 'codex', 'hermes', 'antigravity']),
     soul: z.literal(QUEEN_SOUL_PATH),
     instruction_target: z.string().min(1),
     strategy: z.enum(['markdown-block', 'profile-header']),

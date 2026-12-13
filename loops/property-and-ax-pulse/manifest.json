@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "name": "Property & Agentic Web Pulse",
+  "slug": "property-and-ax-pulse",
+  "goal": "All 24 live web properties return HTTP 2xx/3xx and serve valid llms.txt, agent.json, and sitemap.xml.",
+  "owner": "antigravity-scout",
+  "independentVerifier": "codex-checker",
+  "cadence": "hourly",
+  "verdict": "GO",
+  "maxIterations": 2,
+  "stopAfterSameFailure": 2,
+  "budget": { "maxMinutes": 5, "maxCostUsd": 0.25 },
+  "verificationCommands": [
+    "node bin/starlight-queen.mjs si \"status\" --json",
+    "node bin/starlight-queen.mjs loops check --json"
+  ],
+  "forbiddenScope": ["credentials", "billing", "force pushes", "dns", "production deploy"]
+}

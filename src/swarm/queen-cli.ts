@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { BRIEF_SCHEMA, briefProblems } from './brief';
 import { classify, riskTierOf } from './escalation';
 import type { Action, ActionKind, StreamId } from './escalation';
@@ -23,6 +24,9 @@ import type { SwarmModelTier } from './generals';
 import { ModelRouter } from './router';
 import { verifyLedger } from './receipts';
 import { adapterCommand } from './queen-adapter-cli';
+import { formatSiRouteText, routeSiAsk, siLaneSchema } from './si-router';
+import type { SiLane } from './si-router';
+import { validateAllLoops } from './loop-contract';
 import { collectSignals, rankMoves, renderBoard, signalsProblems } from './evolve';
 import type { EvolveSignals, EvolveTargets } from './evolve';
 
@@ -36,6 +40,10 @@ const HELP = `${CLI_NAME} — Starlight Queen kernel (open, MIT). Verifies, rout
   ${CLI_NAME} keygen <dir>                     write an Ed25519 receipt-signing keypair (private.pem 0600, public.pem)
   ${CLI_NAME} brief check <file>               validate a Brief; exit 1 with every problem listed
   ${CLI_NAME} route [--general id] [--tier t] [--high-risk] [--critical] [--unavailable m1,m2]
+  ${CLI_NAME} si "<ask>" [--lane mechanical|composition|flagship] [--maker h] [--json]
+                                               route a plain-language /si request into a typed topology, max-3 skills, and gates
+  ${CLI_NAME} loops list | check [--dir path] [--json]
+                                               validate canonical bounded loop contracts under loops/
   ${CLI_NAME} classify --kind k --stream s [--amount n --cap n --moves-money --irreversible --cross-stream]
   ${CLI_NAME} receipt verify <ledger.jsonl> --key <public.pem>[,<public.pem>]
   ${CLI_NAME} generals                         list the Domain Generals and their source commit
@@ -127,6 +135,78 @@ export async function main(argv: string[], io: CliIo = { out: console.log, err: 
       io.err(`${file} is not dispatchable (${problems.length} problem${problems.length === 1 ? '' : 's'}):`);
       for (const p of problems) io.err(`  - ${p}`);
       return 1;
+    }
+
+    case 'si': {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          lane: { type: 'string' },
+          maker: { type: 'string' },
+          json: { type: 'boolean', default: false },
+        },
+      });
+      const ask = positionals.join(' ').trim();
+      if (!ask) {
+        io.err(`usage: ${CLI_NAME} si "<ask>" [--lane mechanical|composition|flagship] [--maker h] [--json]`);
+        return 1;
+      }
+      let laneOverride: SiLane | undefined;
+      if (values.lane !== undefined) {
+        const parsed = siLaneSchema.safeParse(values.lane);
+        if (!parsed.success) {
+          io.err(`unknown lane: ${values.lane} (expected mechanical, composition, or flagship)`);
+          return 1;
+        }
+        laneOverride = parsed.data;
+      }
+      const plan = routeSiAsk(ask, { laneOverride, makerHarness: values.maker });
+      io.out(values.json ? JSON.stringify(plan, null, 2) : formatSiRouteText(plan));
+      return 0;
+    }
+
+    case 'loops': {
+      const [sub, ...flags] = rest;
+      if (sub !== 'list' && sub !== 'check') {
+        io.err(`usage: ${CLI_NAME} loops list | check [--dir path] [--json]`);
+        return 1;
+      }
+      const { values } = parseArgs({
+        args: flags,
+        options: { dir: { type: 'string' }, json: { type: 'boolean', default: false } },
+      });
+      const defaultLoopsDir = fileURLToPath(new URL('../../loops', import.meta.url));
+      const loopsDir = resolve(values.dir ?? defaultLoopsDir);
+      const results = validateAllLoops(loopsDir);
+      const bad = results.filter((r) => !r.ok);
+      if (values.json) {
+        io.out(JSON.stringify({ dir: loopsDir, total: results.length, invalid: bad.length, loops: results }, null, 2));
+      } else if (results.length === 0) {
+        io.err(`no loop contracts found under ${loopsDir}`);
+        return 1;
+      } else if (sub === 'list') {
+        for (const r of results) {
+          if (r.manifest) {
+            const m = r.manifest;
+            io.out(`${m.slug.padEnd(24)} ${m.verdict.padEnd(7)} ${m.cadence.padEnd(10)} ${m.owner} -> ${m.independentVerifier}`);
+          } else {
+            io.out(`${r.slug.padEnd(24)} INVALID`);
+          }
+        }
+        return 0;
+      } else {
+        for (const r of results) {
+          if (r.ok && r.manifest) {
+            const m = r.manifest;
+            io.out(`ok    ${m.slug.padEnd(24)} maxIter=${m.maxIterations} verifier=${m.independentVerifier} cmds=${m.verificationCommands.length}`);
+          } else {
+            io.err(`FAIL  ${r.slug}: ${r.problems.join('; ')}`);
+          }
+        }
+        io.out(`${results.length - bad.length}/${results.length} loop contracts verified`);
+      }
+      return results.length > 0 && bad.length === 0 ? 0 : 1;
     }
 
     case 'route': {

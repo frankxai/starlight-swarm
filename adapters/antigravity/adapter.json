@@ -1,0 +1,21 @@
+{
+  "schema_version": "starlight.queen-adapter.v1",
+  "harness": "antigravity",
+  "soul": "queen/SOUL.md",
+  "instruction_target": "~/.gemini/config/AGENTS.md",
+  "strategy": "markdown-block",
+  "seat": "executor",
+  "second_queen": false,
+  "capabilities": [
+    "Points the harness at queen/SOUL.md through ~/.gemini/config/AGENTS.md using a marker-bounded block",
+    "Routes intents deterministically through the /si v2 progressive-disclosure router (<=3 skills loaded per task)",
+    "Orchestrates typed multi-agent parallel() and pipeline() execution in Python via run_workflow with isolated branch/share workspaces",
+    "Performs exact-SHA cross-provider pr-gate.mjs verification and native desktop/visual QA when maker is another provider"
+  ],
+  "limitations": [
+    "Cannot sign or merge a pull request whose maker is Antigravity or Gemini; the checker must be an independent provider",
+    "Built-in harness slash commands such as /goal and /boost are user-invoked only and cannot be triggered by the model",
+    "Python run_workflow execution requires Python 3.8+ on PATH and respects Doctrine 0 human gates for money, DNS, credentials, and external sends",
+    "Adapter conformance is verified by unit tests and CLI smoke checks; live session coverage depends on the active ~/.gemini/config installation"
+  ]
+}

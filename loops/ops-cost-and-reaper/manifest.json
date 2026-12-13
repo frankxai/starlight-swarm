@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "name": "Ops Cost & Reaper",
+  "slug": "ops-cost-and-reaper",
+  "goal": "Keep C: free >= 80 GiB, RAM floors enforced, stale scratch reaped, and daily human-gate actions <= 5 items.",
+  "owner": "opencode-ops",
+  "independentVerifier": "codex-ops-checker",
+  "cadence": "hourly",
+  "verdict": "GO",
+  "maxIterations": 2,
+  "stopAfterSameFailure": 2,
+  "budget": { "maxMinutes": 5, "maxCostUsd": 0.2 },
+  "verificationCommands": [
+    "node bin/starlight-queen.mjs classify --kind move-funds --stream payments --moves-money",
+    "node bin/starlight-queen.mjs loops check --json"
+  ],
+  "forbiddenScope": ["credentials", "billing", "force pushes", "destructive-worktree-delete"]
+}

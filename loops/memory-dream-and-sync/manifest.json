@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "name": "Memory Dream & Sync",
+  "slug": "memory-dream-and-sync",
+  "goal": "Distill session receipts into evergreen memory atoms with Veil PII scrubbing and keep Notion/Second Brain mirrors consistent.",
+  "owner": "hermes-memory-steward",
+  "independentVerifier": "claude-sentinel",
+  "cadence": "nightly",
+  "verdict": "GO",
+  "maxIterations": 2,
+  "stopAfterSameFailure": 2,
+  "budget": { "maxMinutes": 10, "maxCostUsd": 0.75 },
+  "verificationCommands": [
+    "node bin/starlight-queen.mjs adapter list",
+    "node bin/starlight-queen.mjs loops check --json"
+  ],
+  "forbiddenScope": ["credentials", "billing", "force pushes", "raw-prompt-upload"]
+}
