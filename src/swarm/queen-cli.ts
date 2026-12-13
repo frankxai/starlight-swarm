@@ -23,6 +23,8 @@ import type { SwarmModelTier } from './generals';
 import { ModelRouter } from './router';
 import { verifyLedger } from './receipts';
 import { adapterCommand } from './queen-adapter-cli';
+import { formatSiRouteText, routeSiAsk, siLaneSchema } from './si-router';
+import type { SiLane } from './si-router';
 import { collectSignals, rankMoves, renderBoard, signalsProblems } from './evolve';
 import type { EvolveSignals, EvolveTargets } from './evolve';
 
@@ -36,6 +38,8 @@ const HELP = `${CLI_NAME} — Starlight Queen kernel (open, MIT). Verifies, rout
   ${CLI_NAME} keygen <dir>                     write an Ed25519 receipt-signing keypair (private.pem 0600, public.pem)
   ${CLI_NAME} brief check <file>               validate a Brief; exit 1 with every problem listed
   ${CLI_NAME} route [--general id] [--tier t] [--high-risk] [--critical] [--unavailable m1,m2]
+  ${CLI_NAME} si "<ask>" [--lane mechanical|composition|flagship] [--maker h] [--json]
+                                               route a plain-language /si request into a typed topology, max-3 skills, and gates
   ${CLI_NAME} classify --kind k --stream s [--amount n --cap n --moves-money --irreversible --cross-stream]
   ${CLI_NAME} receipt verify <ledger.jsonl> --key <public.pem>[,<public.pem>]
   ${CLI_NAME} generals                         list the Domain Generals and their source commit
@@ -127,6 +131,35 @@ export async function main(argv: string[], io: CliIo = { out: console.log, err: 
       io.err(`${file} is not dispatchable (${problems.length} problem${problems.length === 1 ? '' : 's'}):`);
       for (const p of problems) io.err(`  - ${p}`);
       return 1;
+    }
+
+    case 'si': {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          lane: { type: 'string' },
+          maker: { type: 'string' },
+          json: { type: 'boolean', default: false },
+        },
+      });
+      const ask = positionals.join(' ').trim();
+      if (!ask) {
+        io.err(`usage: ${CLI_NAME} si "<ask>" [--lane mechanical|composition|flagship] [--maker h] [--json]`);
+        return 1;
+      }
+      let laneOverride: SiLane | undefined;
+      if (values.lane !== undefined) {
+        const parsed = siLaneSchema.safeParse(values.lane);
+        if (!parsed.success) {
+          io.err(`unknown lane: ${values.lane} (expected mechanical, composition, or flagship)`);
+          return 1;
+        }
+        laneOverride = parsed.data;
+      }
+      const plan = routeSiAsk(ask, { laneOverride, makerHarness: values.maker });
+      io.out(values.json ? JSON.stringify(plan, null, 2) : formatSiRouteText(plan));
+      return 0;
     }
 
     case 'route': {

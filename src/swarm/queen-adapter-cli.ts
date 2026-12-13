@@ -20,7 +20,7 @@ export async function adapterCommand(rest: string[], io: CliIo): Promise<number>
   try {
       const [sub, ...flags] = rest;
       const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
-      const harnesses = ['claude-code', 'codex', 'hermes', 'opencode'];
+      const harnesses = ['antigravity', 'claude-code', 'codex', 'hermes', 'opencode'];
       const loadAdapter = (harness: string) => parseQueenAdapter(readJson(join(repoRoot, 'adapters', harness, 'adapter.json')));
       if (sub === 'list') {
         for (const h of harnesses) {
