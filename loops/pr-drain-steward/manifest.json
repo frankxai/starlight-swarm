@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "name": "PR Drain Steward",
+  "slug": "pr-drain-steward",
+  "goal": "Every clean, non-FRANK_PATHS open PR receives exact-SHA independent review and merges through pr-gate.mjs within 72h.",
+  "owner": "opencode-steward",
+  "independentVerifier": "antigravity-or-codex",
+  "cadence": "every 2h",
+  "verdict": "GO",
+  "maxIterations": 3,
+  "stopAfterSameFailure": 2,
+  "budget": { "maxMinutes": 15, "maxCostUsd": 1.0 },
+  "verificationCommands": ["node bin/starlight-queen.mjs loops check --json"],
+  "forbiddenScope": ["credentials", "billing", "force pushes", "frank-paths", "self-merge"]
+}

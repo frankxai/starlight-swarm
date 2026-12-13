@@ -169,30 +169,55 @@ const SKILL_RULES: SkillRule[] = [
   { pattern: /\b(plan|strategy|should we|compare|decide|architecture|moonshot)\b/i, skills: ['gstack-plan-ceo-review', 'grill-me'] },
 ];
 
+const NEGATED_CLAUSE_RE =
+  /\b(?:without|do not|don't|never)\s+(?:touching|touch|modifying|modify|changing|change|editing|edit|mutating|mutate|running|executing|deploying|deploy)\s+[^,.;!?]+/gi;
+
+const READ_ONLY_INTENT_RE =
+  /^(?:audit|review|inspect|read|check|analyze|analyse|explain|compare|summarize|list|show)\b/i;
+
+const MUTATING_VERB_RE =
+  /\b(launch|activate|enable|wire|set|update|change|rotate|create|upload|cut|delete|archive|drop|remove|publish|send|merge|edit|modify|deploy|execute)\b/i;
+
+function stripNegatedClauses(ask: string): string {
+  return ask.replace(NEGATED_CLAUSE_RE, ' ').replace(/\s+/g, ' ').trim();
+}
+
 export function detectHumanGates(ask: string): SiHumanGate[] {
+  const effective = stripNegatedClauses(ask);
+  const isPureReadOnlyAudit =
+    READ_ONLY_INTENT_RE.test(effective) && !MUTATING_VERB_RE.test(effective);
+  if (isPureReadOnlyAudit) {
+    return [];
+  }
   const gates: SiHumanGate[] = [];
   for (const rule of HUMAN_GATE_RULES) {
-    if (rule.pattern.test(ask)) gates.push(rule.gate);
+    if (rule.pattern.test(effective)) gates.push(rule.gate);
   }
   return gates;
 }
 
 function classifyMode(ask: string): SiMode {
+  const effective = stripNegatedClauses(ask);
   const isQuestion =
     /^(should (we|i)|can (we|i)|could (we|i)|would (we|i)|is (it|this)|which|what|why|how|compare|advise|recommend|explain)\b/i.test(
-      ask,
+      effective,
     ) ||
-    (/\b(should (we|i)|compare|vs\.?|advise|recommend)\b/i.test(ask) && ask.endsWith('?'));
-  if (isQuestion && !/\b(execute|run now|do it)\b/i.test(ask)) {
+    (/\b(should (we|i)|compare|vs\.?|advise|recommend)\b/i.test(effective) && effective.endsWith('?'));
+  if (isQuestion && !/\b(execute|run now|do it)\b/i.test(effective)) {
     return 'think';
   }
-  if (/\b(launch|go[- ]?live|checkout|polar|stripe|release gate|g[0-5]|sell|pack release)\b/i.test(ask)) {
+  const isPureReadOnlyAudit =
+    READ_ONLY_INTENT_RE.test(effective) && !MUTATING_VERB_RE.test(effective);
+  if (
+    !isPureReadOnlyAudit &&
+    /\b(launch(?!\s+(?:trailer|video|reel|copy|post|blog|page|hero)\b)|go[- ]?live|checkout|polar|stripe|release|g[0-5]|sell|pack release)\b/i.test(effective)
+  ) {
     return 'launch';
   }
-  if (/\b(status|brief|overview|health|pulse|drain|sweep|triage|all \d+|across all|18|24 sites)\b/i.test(ask)) {
+  if (/\b(status|brief|overview|health|pulse|drain|sweep|triage|all \d+|across all|18|24 sites|audit|review|inspect)\b/i.test(effective)) {
     return 'sweep';
   }
-  if (/\b(build|create|implement|fix|refactor|ship|migrate|write|elevate|redesign|wire|add|upgrade|clean)\b/i.test(ask)) {
+  if (/\b(build|create|implement|fix|refactor|ship|migrate|write|elevate|redesign|wire|add|upgrade|clean)\b/i.test(effective)) {
     return 'ship';
   }
   return 'think';

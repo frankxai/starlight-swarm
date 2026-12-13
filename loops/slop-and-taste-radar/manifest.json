@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "name": "Slop & Taste Radar",
+  "slug": "slop-and-taste-radar",
+  "goal": "Tier-1 web and visual surfaces pass editorial-contract, audit-visual-slop, and VIS provenance checks with zero AI slop.",
+  "owner": "antigravity-visual-qa",
+  "independentVerifier": "claude-editorial-checker",
+  "cadence": "daily",
+  "verdict": "GO",
+  "maxIterations": 2,
+  "stopAfterSameFailure": 2,
+  "budget": { "maxMinutes": 15, "maxCostUsd": 1.5 },
+  "verificationCommands": ["node bin/starlight-queen.mjs loops check --json"],
+  "forbiddenScope": ["credentials", "billing", "force pushes", "unreviewed-visual-rebaseline"]
+}
