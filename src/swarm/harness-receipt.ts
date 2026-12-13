@@ -9,8 +9,8 @@ import { z } from 'zod';
 
 export const HARNESS_RECEIPT_SCHEMA_VERSION = 'starlight.harness-receipt.v1' as const;
 
-const SECRET_PATTERN_RE =
-  /(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._-]{16,})/;
+export const SECRET_PATTERN_RE =
+  /(sk[-_](?:live_|test_|ant-|proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/;
 
 export const harnessReceiptSchema = z
   .object({
@@ -26,13 +26,18 @@ export const harnessReceiptSchema = z
   })
   .strict()
   .superRefine((r, ctx) => {
-    const fields = [r.cwd, r.repo ?? '', r.branch ?? '', r.note ?? ''];
-    for (const val of fields) {
-      if (SECRET_PATTERN_RE.test(val)) {
+    const entries: Array<[keyof typeof r, string | undefined]> = [
+      ['cwd', r.cwd],
+      ['repo', r.repo],
+      ['branch', r.branch],
+      ['note', r.note],
+    ];
+    for (const [field, val] of entries) {
+      if (val && SECRET_PATTERN_RE.test(val)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: 'receipt field contains secret-like token; refused fail-closed',
-          path: ['note'],
+          message: `receipt ${String(field)} contains secret-like token; refused fail-closed`,
+          path: [field],
         });
       }
     }

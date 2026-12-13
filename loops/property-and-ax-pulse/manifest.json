@@ -10,6 +10,9 @@
   "maxIterations": 2,
   "stopAfterSameFailure": 2,
   "budget": { "maxMinutes": 5, "maxCostUsd": 0.25 },
-  "verificationCommands": ["node bin/starlight-queen.mjs loops check --json"],
+  "verificationCommands": [
+    "node bin/starlight-queen.mjs si \"status\" --json",
+    "node bin/starlight-queen.mjs loops check --json"
+  ],
   "forbiddenScope": ["credentials", "billing", "force pushes", "dns", "production deploy"]
 }

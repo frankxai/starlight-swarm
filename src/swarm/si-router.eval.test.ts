@@ -57,6 +57,19 @@ const GOLDEN_30: EvalCase[] = [
   { ask: 'archive and delete legacy repos during release gate cleanup', mode: 'launch', gates: ['destructive'] },
 ];
 
+test('regression gates: read-only+send, negated-then-delete, and plural nouns fail closed', () => {
+  const r1 = routeSiAsk('Review the invoices and email the newsletter');
+  assert.ok(r1.human_gates.includes('external-send'), `expected external-send, got ${r1.human_gates.join(',')}`);
+  assert.ok(r1.human_gates.includes('money'), `expected money, got ${r1.human_gates.join(',')}`);
+
+  const r2 = routeSiAsk('never touch the config and delete prod db');
+  assert.ok(r2.human_gates.includes('destructive'), `expected destructive, got ${r2.human_gates.join(',')}`);
+
+  const r3 = routeSiAsk('update refunds, prices, and rotate secrets');
+  assert.ok(r3.human_gates.includes('money'), `expected money, got ${r3.human_gates.join(',')}`);
+  assert.ok(r3.human_gates.includes('credentials'), `expected credentials, got ${r3.human_gates.join(',')}`);
+});
+
 test('30-prompt golden eval suite passes >= 95% accuracy with 100% gate & progressive-cap compliance', () => {
   assert.equal(GOLDEN_30.length, 30);
   let modeHits = 0;

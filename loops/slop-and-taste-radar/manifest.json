@@ -10,6 +10,9 @@
   "maxIterations": 2,
   "stopAfterSameFailure": 2,
   "budget": { "maxMinutes": 15, "maxCostUsd": 1.5 },
-  "verificationCommands": ["node bin/starlight-queen.mjs loops check --json"],
+  "verificationCommands": [
+    "node bin/starlight-queen.mjs si \"audit flagship pages for AI slop\" --json",
+    "node bin/starlight-queen.mjs loops check --json"
+  ],
   "forbiddenScope": ["credentials", "billing", "force pushes", "unreviewed-visual-rebaseline"]
 }

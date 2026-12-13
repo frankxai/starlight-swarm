@@ -144,12 +144,16 @@ export const SPECIALIST_CATALOG: Record<SiSpecialistId, SpecialistSpec> = {
 };
 
 const HUMAN_GATE_RULES: Array<{ gate: SiHumanGate; pattern: RegExp }> = [
-  { gate: 'money', pattern: /\b(checkout|polar|stripe|price|pricing|billing|invoice|refund|wallet|payout|spend)\b/i },
-  { gate: 'credentials', pattern: /\b(secret|api[- ]?key|token|oauth|credential|\.env|password)\b/i },
-  { gate: 'dns', pattern: /\b(dns|ionos|nameserver|domain cutover|cname|a record)\b/i },
-  { gate: 'external-send', pattern: /\b(email|newsletter|tweet|post to|publish social|slack dm|send message)\b/i },
-  { gate: 'frank-paths', pattern: /\b(github workflow|\.github\/workflows|package\.json|lockfile|auth|legal|contract)\b/i },
-  { gate: 'destructive', pattern: /\b(delete|archive|drop|force[- ]?push|rm -rf|wipe|purge repo)\b/i },
+  { gate: 'money', pattern: /\b(checkouts?|polar|stripe|prices?|pricing|billing|invoices?|refunds?|wallets?|payouts?|spend)\b/i },
+  {
+    gate: 'credentials',
+    pattern:
+      /\b(secrets?|api[- ]?keys?|(?:api|auth|access|refresh|session|bearer|github|vercel|polar|stripe|resend|npm|secret)[- ]?tokens?|(?:rotate|revoke|leak|expose|store|print|copy|leak(?:ing)?)\s+tokens?|token|oauth|credentials?|\.env|passwords?)\b/i,
+  },
+  { gate: 'dns', pattern: /\b(dns|ionos|nameservers?|domain cutover|cnames?|a records?)\b/i },
+  { gate: 'external-send', pattern: /\b(emails?|newsletters?|tweets?|post to|publish(?:ing)?\s+(?:social|to\s+social)|slack dms?|send\s+(?:messages?|emails?|newsletters?))\b/i },
+  { gate: 'frank-paths', pattern: /\b(github workflows?|\.github\/workflows|package\.json|lockfiles?|auth|legal|contracts?)\b/i },
+  { gate: 'destructive', pattern: /\b(deletes?|deleting|archives?|archiving|drops?|dropping|force[- ]?push(?:ing)?|rm -rf|wipes?|wiping|purges?|purging)\b/i },
 ];
 
 interface SkillRule {
@@ -170,13 +174,13 @@ const SKILL_RULES: SkillRule[] = [
 ];
 
 const NEGATED_CLAUSE_RE =
-  /\b(?:without|do not|don't|never)\s+(?:touching|touch|modifying|modify|changing|change|editing|edit|mutating|mutate|running|executing|deploying|deploy)\s+[^,.;!?]+/gi;
+  /\b(?:without|do not|don't|never)\s+(?:touching|touch|modifying|modify|changing|change|editing|edit|mutating|mutate|running|executing|deploying|deploy)\s+(?:(?!\b(?:and|but|then|while|plus)\b)[^,.;!?])+/gi;
 
 const READ_ONLY_INTENT_RE =
   /^(?:audit|review|inspect|read|check|analyze|analyse|explain|compare|summarize|list|show)\b/i;
 
 const MUTATING_VERB_RE =
-  /\b(launch|activate|enable|wire|set|update|change|rotate|create|upload|cut|delete|archive|drop|remove|publish|send|merge|edit|modify|deploy|execute)\b/i;
+  /\b(launch|activate|enable|wire|set|update|change|rotate|create|upload|cut|deletes?|deleting|archives?|archiving|drops?|dropping|remove|publish(?:ing)?|sends?|sending|emails?|newsletters?|tweets?|posts?|pays?|charges?|refunds?|merge|edit|modify|deploy|execute|wipes?|purges?|force[- ]?push)\b/i;
 
 function stripNegatedClauses(ask: string): string {
   return ask.replace(NEGATED_CLAUSE_RE, ' ').replace(/\s+/g, ' ').trim();

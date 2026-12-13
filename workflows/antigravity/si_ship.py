@@ -33,35 +33,49 @@ VERIFY_SCHEMA = {
     "required": ["passed", "findings"],
 }
 
-goal = str(args.get("goal", "")).strip()
-repo_path = str(args.get("repo_path", "")).strip()
-skills = list(args.get("skills", []))[:3]
-max_repair_rounds = min(max(int(args.get("max_repair_rounds", 2)), 0), 2)
 
-if not goal:
-    raise ValueError("args['goal'] is required")
+async def run_ship():
+    goal = str(args.get("goal", "")).strip()
+    repo_path = str(args.get("repo_path", "")).strip()
+    skills = list(args.get("skills", []))[:3]
+    router_human_gates = list(args.get("human_gates", []))
+    max_repair_rounds = min(max(int(args.get("max_repair_rounds", 2)), 0), 2)
 
-phase("Plan")
-plan_prompt = (
-    f"Goal: {goal}\n"
-    f"Target repo: {repo_path or '(current workspace)'}\n"
-    f"Selected skills (load before designing): {', '.join(skills) or 'none'}\n\n"
-    "Produce a minimal surgical spec, exact files_to_touch, runnable acceptance_checks, "
-    "and list any Doctrine 0 blocking_human_gates (money, credentials, dns, external-send, frank-paths, destructive)."
-)
-plan = await agent(
-    prompt=plan_prompt,
-    schema=PLAN_SCHEMA,
-    role="Architect",
-    model="pro",
-    workspace="inherit",
-)
-log(f"Plan ready ({len(plan['files_to_touch'])} files, gates={plan['blocking_human_gates']})")
+    if not goal:
+        raise ValueError("args['goal'] is required")
 
-if plan["blocking_human_gates"]:
-    log("Halting fail-closed on Doctrine 0 blocking human gates.")
-    print(json.dumps({"status": "held_for_human_gate", "plan": plan}, indent=2))
-else:
+    if router_human_gates:
+        log(f"Halting fail-closed on si-router Doctrine 0 human gates: {router_human_gates}")
+        print(
+            json.dumps(
+                {"status": "held_for_human_gate", "source": "si-router", "human_gates": router_human_gates},
+                indent=2,
+            )
+        )
+        return
+
+    phase("Plan")
+    plan_prompt = (
+        f"Goal: {goal}\n"
+        f"Target repo: {repo_path or '(current workspace)'}\n"
+        f"Selected skills (load before designing): {', '.join(skills) or 'none'}\n\n"
+        "Produce a minimal surgical spec, exact files_to_touch, runnable acceptance_checks, "
+        "and list any Doctrine 0 blocking_human_gates (money, credentials, dns, external-send, frank-paths, destructive)."
+    )
+    plan = await agent(
+        prompt=plan_prompt,
+        schema=PLAN_SCHEMA,
+        role="Architect",
+        model="pro",
+        workspace="inherit",
+    )
+    log(f"Plan ready ({len(plan['files_to_touch'])} files, gates={plan['blocking_human_gates']})")
+
+    if plan["blocking_human_gates"]:
+        log("Halting fail-closed on Doctrine 0 blocking human gates.")
+        print(json.dumps({"status": "held_for_human_gate", "source": "architect", "plan": plan}, indent=2))
+        return
+
     phase("Build")
     builder = agent(
         prompt=(
@@ -109,4 +123,12 @@ else:
         )
 
     del builder
-    print(json.dumps({"status": "ready" if verdict["passed"] else "needs_review", "plan": plan, "build": build_res, "verify": verdict}, indent=2))
+    print(
+        json.dumps(
+            {"status": "ready" if verdict["passed"] else "needs_review", "plan": plan, "build": build_res, "verify": verdict},
+            indent=2,
+        )
+    )
+
+
+await run_ship()

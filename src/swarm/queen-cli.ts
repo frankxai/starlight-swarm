@@ -185,15 +185,26 @@ export async function main(argv: string[], io: CliIo = { out: console.log, err: 
       } else if (results.length === 0) {
         io.err(`no loop contracts found under ${loopsDir}`);
         return 1;
+      } else if (sub === 'list') {
+        for (const r of results) {
+          if (r.manifest) {
+            const m = r.manifest;
+            io.out(`${m.slug.padEnd(24)} ${m.verdict.padEnd(7)} ${m.cadence.padEnd(10)} ${m.owner} -> ${m.independentVerifier}`);
+          } else {
+            io.out(`${r.slug.padEnd(24)} INVALID`);
+          }
+        }
+        return 0;
       } else {
         for (const r of results) {
           if (r.ok && r.manifest) {
             const m = r.manifest;
-            io.out(`ok    ${m.slug.padEnd(24)} ${m.verdict.padEnd(7)} ${m.cadence.padEnd(10)} maxIter=${m.maxIterations} verifier=${m.independentVerifier}`);
+            io.out(`ok    ${m.slug.padEnd(24)} maxIter=${m.maxIterations} verifier=${m.independentVerifier} cmds=${m.verificationCommands.length}`);
           } else {
             io.err(`FAIL  ${r.slug}: ${r.problems.join('; ')}`);
           }
         }
+        io.out(`${results.length - bad.length}/${results.length} loop contracts verified`);
       }
       return results.length > 0 && bad.length === 0 ? 0 : 1;
     }
