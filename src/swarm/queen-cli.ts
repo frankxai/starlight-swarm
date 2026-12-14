@@ -26,6 +26,7 @@ import { verifyLedger } from './receipts';
 import { adapterCommand } from './queen-adapter-cli';
 import { formatSiRouteText, routeSiAsk, siLaneSchema } from './si-router';
 import type { SiLane } from './si-router';
+import { canonicalPipelineIdSchema, getPipeline, listPipelines } from './pipeline-registry';
 import { validateAllLoops } from './loop-contract';
 import { collectSignals, rankMoves, renderBoard, signalsProblems } from './evolve';
 import type { EvolveSignals, EvolveTargets } from './evolve';
@@ -44,6 +45,8 @@ const HELP = `${CLI_NAME} — Starlight Queen kernel (open, MIT). Verifies, rout
                                                route a plain-language /si request into a typed topology, max-3 skills, and gates
   ${CLI_NAME} loops list | check [--dir path] [--json]
                                                validate canonical bounded loop contracts under loops/
+  ${CLI_NAME} pipelines list | show <id> [--json]
+                                               list or inspect the 6 canonical /si pipelines & 0-token prefilters
   ${CLI_NAME} classify --kind k --stream s [--amount n --cap n --moves-money --irreversible --cross-stream]
   ${CLI_NAME} receipt verify <ledger.jsonl> --key <public.pem>[,<public.pem>]
   ${CLI_NAME} generals                         list the Domain Generals and their source commit
@@ -207,6 +210,48 @@ export async function main(argv: string[], io: CliIo = { out: console.log, err: 
         io.out(`${results.length - bad.length}/${results.length} loop contracts verified`);
       }
       return results.length > 0 && bad.length === 0 ? 0 : 1;
+    }
+
+    case 'pipelines': {
+      const [sub, ...restArgs] = rest;
+      const { values, positionals } = parseArgs({
+        args: restArgs,
+        allowPositionals: true,
+        options: { json: { type: 'boolean', default: false } },
+      });
+      if (sub === 'list') {
+        const pipelines = listPipelines();
+        if (values.json) {
+          io.out(JSON.stringify({ total: pipelines.length, pipelines }, null, 2));
+        } else {
+          for (const p of pipelines) {
+            io.out(`${p.id.padEnd(18)} owner=${p.owningRepo.padEnd(34)} skills=[${p.canonicalSkills.join(', ')}]`);
+          }
+        }
+        return 0;
+      }
+      if (sub === 'show') {
+        const targetId = positionals[0];
+        const parsed = canonicalPipelineIdSchema.safeParse(targetId);
+        if (!parsed.success) {
+          io.err(`usage: ${CLI_NAME} pipelines show <software-dev|ai-dev|memory|skills-workflows|web-design|content> [--json]`);
+          return 1;
+        }
+        const spec = getPipeline(parsed.data);
+        if (values.json) {
+          io.out(JSON.stringify(spec, null, 2));
+        } else {
+          io.out(`${spec.id} — ${spec.name}`);
+          io.out(`owner      : ${spec.owningRepo}`);
+          io.out(`skills     : ${spec.canonicalSkills.join(', ')}`);
+          io.out(`prefilters : ${spec.deterministicPrefilters.join(' ; ')}`);
+          io.out(`eval       : ${spec.primaryEvalCommand}`);
+          io.out(`gate       : ${spec.makerCheckerGate}`);
+        }
+        return 0;
+      }
+      io.err(`usage: ${CLI_NAME} pipelines list | show <id> [--json]`);
+      return 1;
     }
 
     case 'route': {
