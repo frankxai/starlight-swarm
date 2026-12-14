@@ -3,7 +3,7 @@
  *
  * Pattern lineage:
  *   - ruvnet/ruflo (MIT R2): warn after 3, fail-closed block after 5 consecutive identical errors
- *   - EvolvingLMMs-Lab/the-harness: 0-token local loop fuse before burning frontier tokens
+ *   - EvolvingLMMs-Lab/the-harness (idea only): 0-token local loop fuse before burning frontier tokens
  */
 
 import { z } from 'zod';
@@ -32,6 +32,7 @@ export interface ToolCircuitBreakerOptions {
   warnThreshold?: number;
   openThreshold?: number;
   maxHistory?: number;
+  maxKeys?: number;
 }
 
 function normalizeSegment(value: string): string {
@@ -46,19 +47,25 @@ export class ToolCircuitBreaker {
   private readonly warnThreshold: number;
   private readonly openThreshold: number;
   private readonly maxHistory: number;
-  private readonly failureCounts = new Map<string, number>();
+  private readonly maxKeys: number;
+  private readonly targetState = new Map<string, { lastSignature: string; count: number; opened: boolean }>();
   private readonly history: BreakerEvent[] = [];
 
   constructor(options: ToolCircuitBreakerOptions = {}) {
     this.warnThreshold = options.warnThreshold ?? 3;
     this.openThreshold = options.openThreshold ?? 5;
     this.maxHistory = options.maxHistory ?? 64;
+    this.maxKeys = options.maxKeys ?? 128;
     if (this.warnThreshold < 1 || this.openThreshold <= this.warnThreshold) {
       throw new Error('openThreshold must be greater than warnThreshold >= 1');
     }
-    if (this.maxHistory < 1) {
-      throw new Error('maxHistory must be >= 1');
+    if (this.maxHistory < 1 || this.maxKeys < 1) {
+      throw new Error('maxHistory and maxKeys must be >= 1');
     }
+  }
+
+  private targetKey(tool: string, target: string): string {
+    return `${normalizeSegment(tool)}::${normalizeSegment(target)}`;
   }
 
   private pushHistory(event: BreakerEvent): BreakerEvent {
@@ -70,38 +77,62 @@ export class ToolCircuitBreaker {
     return validated;
   }
 
-  stateFor(tool: string, target: string, errorMessage: string): BreakerState {
-    const sig = buildFailureSignature(tool, target, errorMessage);
-    const count = this.failureCounts.get(sig) ?? 0;
-    if (count >= this.openThreshold) return 'open';
-    if (count >= this.warnThreshold) return 'half-open-warn';
+  private setBoundedTarget(key: string, entry: { lastSignature: string; count: number; opened: boolean }): void {
+    if (this.targetState.has(key)) {
+      this.targetState.delete(key);
+    } else if (this.targetState.size >= this.maxKeys) {
+      const oldestKey = this.targetState.keys().next().value;
+      if (oldestKey !== undefined) this.targetState.delete(oldestKey);
+    }
+    this.targetState.set(key, entry);
+  }
+
+  stateFor(tool: string, target: string, errorMessage = ''): BreakerState {
+    const entry = this.targetState.get(this.targetKey(tool, target));
+    if (!entry) return 'closed';
+    if (entry.opened) return 'open';
+    if (errorMessage.trim()) {
+      const sig = buildFailureSignature(tool, target, errorMessage);
+      if (entry.lastSignature !== sig) return 'closed';
+    }
+    if (entry.count >= this.openThreshold) return 'open';
+    if (entry.count >= this.warnThreshold) return 'half-open-warn';
     return 'closed';
   }
 
+  /**
+   * Fail-closed: if tool+target is already open under any signature, always deny execution
+   * regardless of what errorMessage (or empty string) is supplied.
+   */
   canExecute(tool: string, target: string, lastErrorMessage = ''): { allowed: boolean; state: BreakerState } {
-    if (!lastErrorMessage.trim()) {
-      const prefix = `${normalizeSegment(tool)}::${normalizeSegment(target)}::`;
-      for (const [sig, count] of this.failureCounts.entries()) {
-        if (sig.startsWith(prefix) && count >= this.openThreshold) {
-          return { allowed: false, state: 'open' };
-        }
-      }
-      return { allowed: true, state: 'closed' };
+    const entry = this.targetState.get(this.targetKey(tool, target));
+    if (entry?.opened) {
+      return { allowed: false, state: 'open' };
     }
     const state = this.stateFor(tool, target, lastErrorMessage);
     return { allowed: state !== 'open', state };
   }
 
   recordFailure(tool: string, target: string, errorMessage: string): BreakerEvent {
+    const tKey = this.targetKey(tool, target);
     const sig = buildFailureSignature(tool, target, errorMessage);
-    const nextCount = (this.failureCounts.get(sig) ?? 0) + 1;
-    this.failureCounts.set(sig, nextCount);
+    const prev = this.targetState.get(tKey);
+
+    // Consecutive invariant: a different error resets consecutive streak unless already latched open.
+    const nextCount = prev?.opened
+      ? prev.count + 1
+      : prev && prev.lastSignature === sig
+        ? prev.count + 1
+        : 1;
+    const opened = Boolean(prev?.opened) || nextCount >= this.openThreshold;
+
+    this.setBoundedTarget(tKey, { lastSignature: sig, count: nextCount, opened });
 
     let state: BreakerState = 'closed';
     let allowed = true;
     let message = `Failure ${nextCount}/${this.openThreshold} recorded.`;
 
-    if (nextCount >= this.openThreshold) {
+    if (opened) {
       state = 'open';
       allowed = false;
       message = `CIRCUIT OPEN: blocked after ${nextCount} consecutive identical failures on ${tool} (${target}). Change strategy or human-reset.`;
@@ -124,15 +155,11 @@ export class ToolCircuitBreaker {
   }
 
   recordSuccess(tool: string, target: string): BreakerEvent {
-    const prefix = `${normalizeSegment(tool)}::${normalizeSegment(target)}::`;
-    for (const sig of [...this.failureCounts.keys()]) {
-      if (sig.startsWith(prefix)) {
-        this.failureCounts.delete(sig);
-      }
-    }
+    const tKey = this.targetKey(tool, target);
+    this.targetState.delete(tKey);
     return this.pushHistory({
       schema_version: CIRCUIT_BREAKER_SCHEMA_VERSION,
-      signature: `${prefix}ok`,
+      signature: `${tKey}::ok`,
       tool,
       target,
       consecutiveFailures: 0,
@@ -142,8 +169,12 @@ export class ToolCircuitBreaker {
     });
   }
 
+  getTrackedTargetCount(): number {
+    return this.targetState.size;
+  }
+
   reset(): void {
-    this.failureCounts.clear();
+    this.targetState.clear();
     this.history.length = 0;
   }
 

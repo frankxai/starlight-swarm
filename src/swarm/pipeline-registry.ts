@@ -120,7 +120,7 @@ export const STARLIGHT_PIPELINES: Record<CanonicalPipelineId, PipelineSpec> = {
       'node --test --import tsx src/swarm/si-router.eval.test.ts src/swarm/tool-circuit-breaker.test.ts',
     makerCheckerGate: 'Cross-provider eval review + schema drift check before merge',
     upstreamPatterns: [
-      'EvolvingLMMs-Lab/the-harness: 0-token deterministic pre-filters before LLM calls',
+      'EvolvingLMMs-Lab/the-harness (idea only): 0-token deterministic pre-filters before LLM calls',
       'promptfoo/promptfoo (MIT): CI-gated golden dataset & red-team rubrics',
       'code-yeongyu/oh-my-openagent (SUL-1.0 ideas only): bounded boulder exit criteria',
     ],
@@ -181,7 +181,7 @@ export const STARLIGHT_PIPELINES: Record<CanonicalPipelineId, PipelineSpec> = {
     makerCheckerGate: 'Cross-harness skill lint + headless reviewer signoff',
     upstreamPatterns: [
       'garrytan/gstack (MIT): role-scoped skills & PreToolUse freeze/careful guards',
-      'EvolvingLMMs-Lab/the-harness: progressive on-demand skill loading (<=3 cap)',
+      'EvolvingLMMs-Lab/the-harness (idea only): progressive on-demand skill loading (<=3 cap)',
       'ruvnet/ruflo (MIT): canonical hook triage without second orchestrator daemons',
     ],
   },
@@ -237,7 +237,7 @@ export const STARLIGHT_PIPELINES: Record<CanonicalPipelineId, PipelineSpec> = {
     ],
     canonicalSkills: ['hyperframes', 'hyperframes-animation', 'media-use'],
     workflowScript: 'workflows/antigravity/si_brand_roadmap.py',
-    primaryEvalCommand: 'python workflows/antigravity/si_brand_roadmap.py smoke',
+    primaryEvalCommand: 'node --test --import tsx src/swarm/pipeline-registry.test.ts',
     makerCheckerGate: 'Editorial anti-slop + METRICS_TRUTH check + Doctrine 0 send gate',
     upstreamPatterns: [
       'HyperFrames (Apache/internal): single paused timeline deterministic HTML->video renders',
@@ -266,6 +266,16 @@ export function getPipeline(id: CanonicalPipelineId): PipelineSpec {
 export function classifyPipeline(ask: string): SiPipelineId {
   const s = ask.trim();
   if (!s) return 'general';
+
+  // Software engineering explicit bug/fix/PR/CI intents win over media nouns (e.g. "fix bug in the video player")
+  if (
+    /\b(prs?|pull requests?|drain|triage|fix(?:ing)?\s+(?:the\s+|a\s+)?(?:bug|error|ci|test|crash)|bugs?\s+in|refactor|migrate|worktrees?)\b/i.test(
+      s,
+    ) &&
+    !/\b(ui|ux|webdesign|web design|typography|landing page)\b/i.test(s)
+  ) {
+    return 'software-dev';
+  }
 
   // Content video/article/editorial takes precedence when explicit media formats appear
   if (
@@ -312,9 +322,9 @@ export function classifyPipeline(ask: string): SiPipelineId {
     return 'ai-dev';
   }
 
-  // Software engineering: PRs, bugs, TypeScript, Cloudflare Workers, CI, repos, tests
+  // Software engineering: TypeScript, Cloudflare Workers, CLI, tests, repos, packages
   if (
-    /\b(prs?|pull requests?|drain|triage|typescript|bugs?|fix|refactor|migrate|cloudflare|workers?|endpoints?|apis?|cli|tests?|repos?|worktrees?|packages?|starlight-kernel|gitleaks|checkout)\b/i.test(
+    /\b(typescript|bugs?|fix|cloudflare|workers?|endpoints?|apis?|cli|tests?|repos?|packages?|starlight-kernel|gitleaks|checkout)\b/i.test(
       s,
     )
   ) {

@@ -27,6 +27,29 @@ EVAL_SCHEMA = {
 }
 
 DOLLAR_DIGIT_RE = re.compile(r"\$\d")
+ALLOWED_SKILL_ROOTS = (
+    Path("C:/Users/frank/.agents/skills").resolve(),
+    Path("C:/Users/frank/.gemini/config/skills").resolve(),
+    Path("C:/Users/frank/.codex/skills").resolve(),
+    Path("C:/Users/frank/starlight/repos").resolve(),
+    Path("C:/Users/frank/starlight/worktrees").resolve(),
+)
+
+
+def is_contained_skill_file(raw_path):
+    try:
+        resolved = Path(str(raw_path)).resolve(strict=False)
+    except OSError:
+        return None
+    if resolved.name.lower() != "skill.md":
+        return None
+    for root in ALLOWED_SKILL_ROOTS:
+        try:
+            resolved.relative_to(root)
+            return resolved
+        except ValueError:
+            continue
+    return None
 
 human_gates = list(args.get("human_gates", []))
 if human_gates and not bool(args.get("dry_run", True)):
@@ -50,9 +73,20 @@ phase("EvalSkills")
 
 
 def eval_one(raw_path):
-    p = Path(str(raw_path))
-    name = p.parent.name if p.name.lower() == "skill.md" else p.name
-    if not p.exists():
+    contained = is_contained_skill_file(raw_path)
+    if contained is None:
+        return {
+            "skill_path": str(raw_path),
+            "skill_name": Path(str(raw_path)).name,
+            "verdict": "archive-broken",
+            "has_frontmatter": False,
+            "dollar_digit_count": 0,
+            "line_count": 0,
+            "notes": ["Blocked: path must resolve to a SKILL.md inside an allowed Starlight/harness skills root"],
+        }
+    p = contained
+    name = p.parent.name
+    if not p.is_file():
         return {
             "skill_path": str(p),
             "skill_name": name,

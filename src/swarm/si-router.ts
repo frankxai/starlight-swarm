@@ -162,7 +162,11 @@ const HUMAN_GATE_RULES: Array<{ gate: SiHumanGate; pattern: RegExp }> = [
       /\b(secrets?|api[- ]?keys?|(?:api|auth|access|refresh|session|bearer|github|vercel|polar|stripe|resend|npm|secret)[- ]?tokens?|(?:rotate|revoke|leak|expose|store|print|copy|leak(?:ing)?)\s+tokens?|token|oauth|credentials?|\.env|passwords?)\b/i,
   },
   { gate: 'dns', pattern: /\b(dns|ionos|nameservers?|domain cutover|cnames?|a records?)\b/i },
-  { gate: 'external-send', pattern: /\b(emails?|newsletters?|tweets?|post to|publish(?:ing)?\s+(?:social|to\s+social)|slack dms?|send\s+(?:messages?|emails?|newsletters?))\b/i },
+  {
+    gate: 'external-send',
+    pattern:
+      /\b(emails?|newsletters?|tweets?|post to|publish(?:ing)?\s+(?:social|to\s+social|(?:the|a)\s+newsletter)|slack dms?|send(?:s|ing)?\s+(?:messages?|emails?|newsletters?|updates?|blasts?)|send(?:s|ing)?\s+(?:it|this|that)\s+to\s+(?:every\s+)?(?:customers?|subscribers?|clients?|users?|everyone|public))\b/i,
+  },
   { gate: 'frank-paths', pattern: /\b(github workflows?|\.github\/workflows|package\.json|lockfiles?|auth|legal|contracts?)\b/i },
   { gate: 'destructive', pattern: /\b(deletes?|deleting|archives?|archiving|drops?|dropping|force[- ]?push(?:ing)?|rm -rf|wipes?|wiping|purges?|purging)\b/i },
 ];
@@ -185,7 +189,7 @@ const SKILL_RULES: SkillRule[] = [
 ];
 
 const NEGATED_CLAUSE_RE =
-  /\b(?:without|do not|don't|never)\s+(?:touching|touch|modifying|modify|changing|change|editing|edit|mutating|mutate|running|executing|deploying|deploy|sending|send|publishing|publish|deleting|delete|rotating|rotate)\s+(?:(?!\b(?:and|but|then|while|plus)\b)[^,.;!?])+/gi;
+  /\b(?:without|do not|don't|never)\s+(?:touching|touch|modifying|modify|changing|change|editing|edit|mutating|mutate|running|executing|deploying|deploy|sending|send|publishing|publish|deleting|delete|rotating|rotate)\s+(?:(?!\b(?:and|or|but|then|while|plus|instead|except|unless|just|so|send|publish|email|tweet|post|delete|rotate|deploy|edit|modify)\b)[^,.;!?])+/gi;
 
 const READ_ONLY_INTENT_RE =
   /^(?:audit|review|inspect|read|check|analyze|analyse|explain|compare|summarize|list|show)\b/i;

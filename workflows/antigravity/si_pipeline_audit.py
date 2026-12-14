@@ -53,6 +53,26 @@ targets = list(
 phase("AuditPipelines")
 
 
+ALLOWED_REPO_ROOTS = (
+    Path("C:/Users/frank/starlight/repos").resolve(),
+    Path("C:/Users/frank/starlight/worktrees").resolve(),
+)
+
+
+def resolve_repo_target(raw_target):
+    try:
+        resolved = Path(str(raw_target)).resolve(strict=False)
+    except OSError:
+        return None
+    for root in ALLOWED_REPO_ROOTS:
+        try:
+            resolved.relative_to(root)
+            return resolved
+        except ValueError:
+            continue
+    return None
+
+
 def audit_target(item):
     if isinstance(item, dict):
         target = str(item.get("target", ""))
@@ -61,8 +81,17 @@ def audit_target(item):
         target = str(item)
         pipeline_id = "software-dev"
 
-    # 0-token deterministic local check before dispatching agent (bounded depth, avoids node_modules)
-    path_obj = Path(target)
+    # 0-token deterministic local check constrained inside allowed estate repo/worktree roots
+    path_obj = resolve_repo_target(target)
+    if path_obj is None:
+        return {
+            "target": target,
+            "pipeline_id": pipeline_id,
+            "ready_score_0_to_100": 0,
+            "passing_checks": [],
+            "blocking_gaps": ["Blocked: target path escapes C:/Users/frank/starlight/repos or worktrees"],
+            "recommended_next_command": "node C:/Users/frank/starlight/tools/verify-lane.mjs .",
+        }
     exists = path_obj.exists()
     test_dirs = [path_obj / d for d in ("src", "src/swarm", "src/mcp", "test", "tests", "scripts/tests")]
     has_tests = any(list(d.glob("*.test.*")) or list(d.glob("test_*.py")) for d in test_dirs if d.exists())

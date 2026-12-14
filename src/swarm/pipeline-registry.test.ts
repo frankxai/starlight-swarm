@@ -30,6 +30,7 @@ test('classifyPipeline deterministically separates all 6 pipelines plus general 
   assert.equal(classifyPipeline('audit all SKILL.md files and prune duplicate workflows'), 'skills-workflows');
   assert.equal(classifyPipeline('build webdesign pipeline and typography system for frankx'), 'web-design');
   assert.equal(classifyPipeline('create a HyperFrames trailer and newsletter editorial pass'), 'content');
+  assert.equal(classifyPipeline('fix bug in the video player'), 'software-dev');
   assert.equal(classifyPipeline('status'), 'general');
   assert.equal(classifyPipeline('   '), 'general');
 });

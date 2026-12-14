@@ -84,6 +84,13 @@ test('regression gates: read-only+send, negated-then-delete, and plural nouns fa
   const r3 = routeSiAsk('update refunds, prices, and rotate secrets');
   assert.ok(r3.human_gates.includes('money'), `expected money, got ${r3.human_gates.join(',')}`);
   assert.ok(r3.human_gates.includes('credentials'), `expected credentials, got ${r3.human_gates.join(',')}`);
+
+  // Regression cases caught by independent Claude review: 'or' / repeated verbs must NOT be swallowed by negation.
+  const r4 = routeSiAsk('do not send test emails or publish the newsletter to all subscribers');
+  assert.ok(r4.human_gates.includes('external-send'), `expected external-send on r4, got ${r4.human_gates.join(',')}`);
+
+  const r5 = routeSiAsk('do not send it to staging send it to every customer now');
+  assert.ok(r5.human_gates.includes('external-send'), `expected external-send on r5, got ${r5.human_gates.join(',')}`);
 });
 
 test('42-prompt golden eval suite passes >= 95% accuracy with 100% pipeline, gate & progressive-cap compliance', () => {

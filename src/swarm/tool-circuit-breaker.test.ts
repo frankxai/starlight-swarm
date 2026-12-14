@@ -21,6 +21,7 @@ test('ToolCircuitBreaker transitions closed -> warn at 3 -> open block at 5 and 
   assert.equal(r5.state, 'open');
   assert.equal(r5.allowed, false);
   assert.equal(breaker.canExecute('gh', 'frankxai/starlight-swarm#64').allowed, false);
+  assert.equal(breaker.canExecute('gh', 'frankxai/starlight-swarm#64', 'completely different error').allowed, false);
 
   // Different target remains unaffected
   assert.equal(breaker.canExecute('gh', 'frankxai/starlight-memory#73').allowed, true);
@@ -32,14 +33,21 @@ test('ToolCircuitBreaker transitions closed -> warn at 3 -> open block at 5 and 
   assert.equal(breaker.canExecute('gh', 'frankxai/starlight-swarm#64').allowed, true);
 });
 
-test('ToolCircuitBreaker keeps bounded ring history', () => {
-  const breaker = new ToolCircuitBreaker({ maxHistory: 3 });
-  breaker.recordFailure('a', '1', 'err1');
-  breaker.recordFailure('a', '2', 'err2');
-  breaker.recordFailure('a', '3', 'err3');
-  breaker.recordFailure('a', '4', 'err4');
-  const hist = breaker.getHistory();
-  assert.equal(hist.length, 3);
-  assert.equal(hist[0].target, '2');
-  assert.equal(hist[2].target, '4');
+test('ToolCircuitBreaker keeps bounded history, bounded key table, and resets streak on different error', () => {
+  const breaker = new ToolCircuitBreaker({ warnThreshold: 2, openThreshold: 3, maxHistory: 3, maxKeys: 2 });
+  breaker.recordFailure('gh', 't1', 'errA');
+  breaker.recordFailure('gh', 't1', 'errA');
+  const resetStreak = breaker.recordFailure('gh', 't1', 'errB');
+  assert.equal(resetStreak.consecutiveFailures, 1);
+  assert.equal(resetStreak.state, 'closed');
+
+  breaker.recordFailure('gh', 't1', 'errB');
+  const openEvent = breaker.recordFailure('gh', 't1', 'errB');
+  assert.equal(openEvent.state, 'open');
+  assert.equal(breaker.canExecute('gh', 't1', 'new error').allowed, false);
+
+  breaker.recordFailure('gh', 't2', 'err1');
+  breaker.recordFailure('gh', 't3', 'err2');
+  assert.equal(breaker.getTrackedTargetCount(), 2);
+  assert.equal(breaker.getHistory().length, 3);
 });
