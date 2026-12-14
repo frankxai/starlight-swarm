@@ -11,6 +11,12 @@
  */
 
 import { z } from 'zod';
+import {
+  classifyPipeline,
+  getPipeline,
+  siPipelineIdSchema,
+} from './pipeline-registry';
+import type { CanonicalPipelineId, SiPipelineId } from './pipeline-registry';
 
 export const SI_ROUTE_SCHEMA_VERSION = 'starlight.si-route.v2' as const;
 
@@ -68,15 +74,20 @@ export const siRoutePlanSchema = z
     ask: z.string().min(1),
     mode: siModeSchema,
     lane: siLaneSchema,
+    pipeline: siPipelineIdSchema,
     topology: siTopologySchema,
     workflow_script: z
       .enum([
         'workflows/antigravity/si_brief.py',
         'workflows/antigravity/si_pr_drain.py',
         'workflows/antigravity/si_ship.py',
+        'workflows/antigravity/si_pipeline_audit.py',
+        'workflows/antigravity/si_skill_eval.py',
+        'workflows/antigravity/si_brand_roadmap.py',
       ])
       .nullable(),
     skills: z.array(z.string().min(1)).min(1).max(3),
+    deterministic_prefilters: z.array(z.string().min(1)).min(1),
     specialists: z.array(siSpecialistAssignmentSchema).min(1).max(6),
     human_gates: z.array(siHumanGateSchema),
     verification_gates: z.array(z.string().min(1)).min(1),
@@ -174,13 +185,13 @@ const SKILL_RULES: SkillRule[] = [
 ];
 
 const NEGATED_CLAUSE_RE =
-  /\b(?:without|do not|don't|never)\s+(?:touching|touch|modifying|modify|changing|change|editing|edit|mutating|mutate|running|executing|deploying|deploy)\s+(?:(?!\b(?:and|but|then|while|plus)\b)[^,.;!?])+/gi;
+  /\b(?:without|do not|don't|never)\s+(?:touching|touch|modifying|modify|changing|change|editing|edit|mutating|mutate|running|executing|deploying|deploy|sending|send|publishing|publish|deleting|delete|rotating|rotate)\s+(?:(?!\b(?:and|but|then|while|plus)\b)[^,.;!?])+/gi;
 
 const READ_ONLY_INTENT_RE =
   /^(?:audit|review|inspect|read|check|analyze|analyse|explain|compare|summarize|list|show)\b/i;
 
 const MUTATING_VERB_RE =
-  /\b(launch|activate|enable|wire|set|update|change|rotate|create|upload|cut|deletes?|deleting|archives?|archiving|drops?|dropping|remove|publish(?:ing)?|sends?|sending|emails?|newsletters?|tweets?|posts?|pays?|charges?|refunds?|merge|edit|modify|deploy|execute|wipes?|purges?|force[- ]?push)\b/i;
+  /\b(launch|activate|enable|wire|set|update|change|rotate|create|upload|cut|deletes?|deleting|archives?|archiving|drops?|dropping|remove|publish(?:ing)?|sends?|sending|emails?|tweets?|posts?|pays?|charges?|refunds?|merge|edit|modify|deploy|execute|wipes?|purges?|force[- ]?push)\b/i;
 
 function stripNegatedClauses(ask: string): string {
   return ask.replace(NEGATED_CLAUSE_RE, ' ').replace(/\s+/g, ' ').trim();
@@ -238,7 +249,7 @@ function classifyLane(ask: string, mode: SiMode, override?: SiLane): SiLane {
   return 'composition';
 }
 
-function selectSkills(ask: string, mode: SiMode): string[] {
+function selectSkills(ask: string, mode: SiMode, pipeline: SiPipelineId): string[] {
   const picked: string[] = [];
   for (const rule of SKILL_RULES) {
     if (rule.pattern.test(ask)) {
@@ -249,6 +260,9 @@ function selectSkills(ask: string, mode: SiMode): string[] {
     }
   }
   if (picked.length === 0) {
+    if (pipeline !== 'general' && mode !== 'think') {
+      return getPipeline(pipeline as CanonicalPipelineId).canonicalSkills.slice(0, 3);
+    }
     if (mode === 'think') return ['gstack-plan-ceo-review'];
     if (mode === 'sweep') return ['run-workflow', 'starlight-pr-review-ship'];
     if (mode === 'launch') return ['gstack-cso', 'gstack-qa', 'verification-loop'];
@@ -297,9 +311,18 @@ function selectWorkflowAndTopology(ask: string, mode: SiMode, lane: SiLane): {
 
   if (mode === 'sweep') {
     const isPrDrain = /\b(pr|pull request|drain|review|signoff|agent-ready|ax)\b/i.test(ask);
-    const workflowScript = isPrDrain
+    const isSkillEval = !isPrDrain && /\b(skill\.md|skills?|skill-rules|prun(?:e|ing)|census|lint-skills)\b/i.test(ask);
+    const isBrandRoadmap = !isPrDrain && !isSkillEval && /\b(brand roadmap|featuremap|brands?)\b/i.test(ask);
+    const isPipelineAudit = !isPrDrain && !isSkillEval && !isBrandRoadmap && /\b(pipelines?|readiness)\b/i.test(ask);
+    const workflowScript: SiRoutePlan['workflow_script'] = isPrDrain
       ? 'workflows/antigravity/si_pr_drain.py'
-      : 'workflows/antigravity/si_brief.py';
+      : isSkillEval
+        ? 'workflows/antigravity/si_skill_eval.py'
+        : isBrandRoadmap
+          ? 'workflows/antigravity/si_brand_roadmap.py'
+          : isPipelineAudit
+            ? 'workflows/antigravity/si_pipeline_audit.py'
+            : 'workflows/antigravity/si_brief.py';
     const specialists: SiSpecialistAssignment[] = isPrDrain
       ? [
           assignSpecialist('scout', 'Collect open non-draft PR heads and CI check status.'),
@@ -391,8 +414,16 @@ export function routeSiAsk(
   }
   const mode = classifyMode(trimmed);
   const lane = classifyLane(trimmed, mode, options.laneOverride);
+  const pipeline = classifyPipeline(trimmed);
   const humanGates = detectHumanGates(trimmed);
-  const skills = selectSkills(trimmed, mode);
+  const skills = selectSkills(trimmed, mode, pipeline);
+  const deterministicPrefilters =
+    pipeline === 'general'
+      ? [
+          'Verify repo/worktree lane via verify-lane.mjs',
+          'Ground claims in C:/Users/frank/starlight/TRUTH.md before execution',
+        ]
+      : getPipeline(pipeline).deterministicPrefilters;
   const {
     topology,
     workflowScript,
@@ -409,9 +440,11 @@ export function routeSiAsk(
     ask: trimmed,
     mode,
     lane,
+    pipeline,
     topology,
     workflow_script: workflowScript,
     skills,
+    deterministic_prefilters: deterministicPrefilters,
     specialists,
     human_gates: humanGates,
     verification_gates: verificationGates,
@@ -426,10 +459,11 @@ export function routeSiAsk(
 
 export function formatSiRouteText(plan: SiRoutePlan): string {
   const lines = [
-    `mode       : ${plan.mode}  (lane: ${plan.lane}, cost: ${plan.estimated_cost_tier})`,
+    `mode       : ${plan.mode}  (lane: ${plan.lane}, pipeline: ${plan.pipeline}, cost: ${plan.estimated_cost_tier})`,
     `topology   : ${plan.topology}`,
     `workflow   : ${plan.workflow_script ?? '(none — direct reasoner)'}`,
     `skills     : ${plan.skills.join(', ')}`,
+    `prefilters : ${plan.deterministic_prefilters.join(' ; ')}`,
     `humanGates : ${plan.human_gates.length ? plan.human_gates.join(', ') : 'none'}`,
     `repairCap  : ${plan.max_repair_rounds}`,
     `specialists:`,

@@ -87,4 +87,14 @@ test('starlight-queen si CLI handles json, lane override, and invalid inputs', a
 
   const badLane = await runCli('si', 'build x', '--lane', 'unknown');
   assert.equal(badLane.code, 1);
+
+  const pList = await runCli('pipelines', 'list', '--json');
+  assert.equal(pList.code, 0, pList.err);
+  const pParsed = JSON.parse(pList.out) as { total: number; pipelines: Array<{ id: string }> };
+  assert.equal(pParsed.total, 6);
+
+  const pShow = await runCli('pipelines', 'show', 'memory', '--json');
+  assert.equal(pShow.code, 0, pShow.err);
+  const pMem = JSON.parse(pShow.out) as { id: string; owningRepo: string };
+  assert.equal(pMem.owningRepo, 'frankxai/starlight-memory');
 });
