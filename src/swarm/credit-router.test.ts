@@ -258,6 +258,31 @@ describe('credit-router', () => {
     );
     assert.equal(res.ok, false);
     assert.equal(res.skippedReasons.length, 7);
+
+    // Mixing bad/150%/NaN quota pools with a valid pool must skip bad pools without throwing and pick the valid one
+    const mixedRes = selectProviderForTask(
+      [
+        badPools[5], // 150% out-of-range
+        { ...badPools[5], id: 'nan-quota-sub', weeklyQuotaPct: Number.NaN },
+        {
+          id: 'valid-xai',
+          vendor: 'xai',
+          modelId: 'x-ai/grok-4.7',
+          tier: 'payg',
+          remainingUsd: 9.37,
+          expiresAtIso: null,
+          weeklyQuotaPct: null,
+          enabled: true,
+        },
+      ],
+      { taskKind: 'bulk-review', makerVendor: 'anthropic', excludeVendors: [], allowSubscriptionFallback: true },
+      NOW_MS,
+    );
+    assert.equal(mixedRes.ok, true);
+    if (mixedRes.ok) {
+      assert.equal(mixedRes.selected.id, 'valid-xai');
+      assert.equal(mixedRes.skippedReasons.length, 2);
+    }
   });
 
   it('reserves Claude Max subscription for architecture-flagship while protecting it on mechanical tasks when quota >= 35%', () => {

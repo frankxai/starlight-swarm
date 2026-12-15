@@ -34,7 +34,7 @@ export const providerPoolSchema = z
     tier: providerPoolTierSchema,
     remainingUsd: z.number().nonnegative().nullable().default(null),
     expiresAtIso: z.string().min(1).nullable().default(null),
-    weeklyQuotaPct: z.number().nullable().default(null),
+    weeklyQuotaPct: z.custom<number | null>((v) => v === null || typeof v === 'number').nullable().default(null),
     enabled: z.boolean().default(true),
   })
   .strict();

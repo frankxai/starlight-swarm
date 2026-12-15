@@ -65,6 +65,10 @@ describe('check-feedback-loop', () => {
       parseVerifiedCheckFeedbackComment({ body: commentWithQuotedAttack, performed_via_github_app: { id: 123 } }, 123, 'abcdef1234567890', 'frankxai/other-repo'),
       null,
     );
+    assert.equal(
+      parseVerifiedCheckFeedbackComment({ body: commentWithQuotedAttack, performed_via_github_app: { id: 123 } }, 123, 'abcdef1234567890', '   '),
+      null,
+    );
     assert.ok(
       parseVerifiedCheckFeedbackComment({ body: commentWithQuotedAttack, performed_via_github_app: { id: 123 } }, 123, 'ABCDEF1234567890', 'FRANKXAI/agentic-ops'),
     );
@@ -75,23 +79,24 @@ describe('check-feedback-loop', () => {
   });
 
   it('normalizes backslash/dot-slash paths before FRANK_PATHS and fails closed on unsafe traversal paths', () => {
-    const withTraversal: SwarmFeedbackPacket = {
-      ...SAMPLE_BLOCK_PACKET,
-      findings: [
-        ...SAMPLE_BLOCK_PACKET.findings,
-        { severity: 'high', path: '../outside.ts', line: 1, title: 'bad path', source: 'x' },
-      ],
-    };
-    const unsafeStep = computeFeedbackLoopStep({
-      feedback: withTraversal,
-      expectedHeadSha: 'abcdef1234567890',
-      round: 1,
-      maxRounds: 3,
-      openReviewThreads: 1,
-      hasFrankPaths: false,
-      circuitOpen: false,
-    });
-    assert.equal(unsafeStep.action, 'await_human_gate');
+    for (const badPath of ['../outside.ts', '   ', '']) {
+      const unsafeStep = computeFeedbackLoopStep({
+        feedback: {
+          ...SAMPLE_BLOCK_PACKET,
+          findings: [
+            ...SAMPLE_BLOCK_PACKET.findings,
+            { severity: 'high', path: badPath, line: 1, title: 'bad path', source: 'x' },
+          ],
+        },
+        expectedHeadSha: 'abcdef1234567890',
+        round: 1,
+        maxRounds: 3,
+        openReviewThreads: 1,
+        hasFrankPaths: false,
+        circuitOpen: false,
+      });
+      assert.equal(unsafeStep.action, 'await_human_gate');
+    }
 
     const fixStep = computeFeedbackLoopStep({
       feedback: {
@@ -112,7 +117,7 @@ describe('check-feedback-loop', () => {
       assert.equal(fixStep.nextRound, 2);
     }
 
-    for (const frankPath of ['.github/workflows/ci.yml', '.github\\workflows\\ci.yml', 'src\\auth\\login.ts', './package.json']) {
+    for (const frankPath of ['.github/workflows/ci.yml', '.github\\workflows\\ci.yml', 'src\\auth\\login.ts', './package.json', 'packages/web/package.json']) {
       const workflowFinding: SwarmFeedbackPacket = {
         ...SAMPLE_BLOCK_PACKET,
         findings: [{ severity: 'medium', path: frankPath, line: 10, title: 'frank path', source: 'x' }],
@@ -243,6 +248,101 @@ describe('check-feedback-loop', () => {
       circuitOpen: false,
     });
     assert.equal(errorWithFix.action, 'await_human_gate');
+
+    const omittedShaStep = computeFeedbackLoopStep({
+      feedback: {
+        ...SAMPLE_BLOCK_PACKET,
+        conclusion: 'pass',
+        risk: 'medium',
+        findings: [],
+        blockers_count: 0,
+        next_action: 'ready_to_merge',
+      },
+      round: 1,
+      maxRounds: 3,
+      openReviewThreads: 0,
+      hasFrankPaths: false,
+      circuitOpen: false,
+    });
+    assert.equal(omittedShaStep.action, 'await_check_result');
+
+    const passOpenThreads = computeFeedbackLoopStep({
+      feedback: {
+        ...SAMPLE_BLOCK_PACKET,
+        conclusion: 'pass',
+        risk: 'medium',
+        findings: [],
+        blockers_count: 0,
+        next_action: 'ready_to_merge',
+      },
+      expectedHeadSha: 'abcdef1234567890',
+      round: 1,
+      maxRounds: 3,
+      openReviewThreads: 2,
+      hasFrankPaths: false,
+      circuitOpen: false,
+    });
+    assert.equal(passOpenThreads.action, 'await_human_gate');
+
+    const blockReadyToMerge = computeFeedbackLoopStep({
+      feedback: {
+        ...SAMPLE_BLOCK_PACKET,
+        conclusion: 'block',
+        next_action: 'ready_to_merge',
+      },
+      expectedHeadSha: 'abcdef1234567890',
+      round: 1,
+      maxRounds: 3,
+      openReviewThreads: 0,
+      hasFrankPaths: false,
+      circuitOpen: false,
+    });
+    assert.equal(blockReadyToMerge.action, 'await_human_gate');
+
+    const blockCountNoFindings = computeFeedbackLoopStep({
+      feedback: {
+        ...SAMPLE_BLOCK_PACKET,
+        conclusion: 'block',
+        next_action: 'fix_findings',
+        blockers_count: 2,
+        findings: [],
+      },
+      expectedHeadSha: 'abcdef1234567890',
+      round: 1,
+      maxRounds: 3,
+      openReviewThreads: 0,
+      hasFrankPaths: false,
+      circuitOpen: false,
+    });
+    assert.equal(blockCountNoFindings.action, 'await_human_gate');
+
+    for (const concl of ['error', 'needs_human', 'advisory'] as const) {
+      const nonBlockFix = computeFeedbackLoopStep({
+        feedback: {
+          ...SAMPLE_BLOCK_PACKET,
+          conclusion: concl,
+          next_action: 'fix_findings',
+        },
+        expectedHeadSha: 'abcdef1234567890',
+        round: 1,
+        maxRounds: 3,
+        openReviewThreads: 0,
+        hasFrankPaths: false,
+        circuitOpen: false,
+      });
+      assert.equal(nonBlockFix.action, 'await_human_gate');
+    }
+
+    const cappedRound = computeFeedbackLoopStep({
+      feedback: SAMPLE_BLOCK_PACKET,
+      expectedHeadSha: 'abcdef1234567890',
+      round: 3,
+      maxRounds: 3,
+      openReviewThreads: 1,
+      hasFrankPaths: false,
+      circuitOpen: false,
+    });
+    assert.equal(cappedRound.action, 'await_human_gate');
 
     const breakerHalt = computeFeedbackLoopStep({
       feedback: SAMPLE_BLOCK_PACKET,

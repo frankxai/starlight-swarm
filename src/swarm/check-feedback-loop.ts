@@ -8,7 +8,7 @@ export const FEEDBACK_LOOP_SCHEMA_VERSION = 'starlight.feedback-loop.v1' as cons
 const FEEDBACK_START = '<!-- starlight-check-feedback:v1 ';
 const FEEDBACK_END = ' -->';
 
-const FRANK_PATH_RE = /(^\.github\/workflows\/|^package\.json$|^package-lock\.json$|^pnpm-lock\.yaml$|(^|\/)(auth|oauth|billing|payments?|checkout|stripe|polar|dns|secrets?)(\/|\.|$))/i;
+const FRANK_PATH_RE = /(^\.github\/workflows\/|(^|\/)(package\.json|package-lock\.json|pnpm-lock\.yaml)$|(^|\/)(auth|oauth|billing|payments?|checkout|stripe|polar|dns|secrets?)(\/|\.|$))/i;
 
 export function normalizeRepoPath(p: string): string {
   return p.trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '');
@@ -139,7 +139,7 @@ export function parseVerifiedCheckFeedbackComment(
   return parsed;
 }
 
-export function computeFeedbackLoopStep(rawInput: FeedbackLoopInput): FeedbackLoopDecision {
+export function computeFeedbackLoopStep(rawInput: z.input<typeof feedbackLoopInputSchema>): FeedbackLoopDecision {
   const input = feedbackLoopInputSchema.parse(rawInput);
 
   if (input.circuitOpen) {
@@ -150,7 +150,7 @@ export function computeFeedbackLoopStep(rawInput: FeedbackLoopInput): FeedbackLo
     };
   }
 
-  const findingPaths = (input.feedback?.findings ?? []).map((f) => f.path).filter((p) => p.trim().length > 0);
+  const findingPaths = (input.feedback?.findings ?? []).map((f) => f.path);
   const frankTriggered = input.hasFrankPaths || findingPaths.some((p) => FRANK_PATH_RE.test(normalizeRepoPath(p)));
   if (frankTriggered) {
     return {
@@ -160,12 +160,12 @@ export function computeFeedbackLoopStep(rawInput: FeedbackLoopInput): FeedbackLo
     };
   }
 
-  const unsafePath = findingPaths.find((p) => !isSafeRelativeRepoPath(p));
-  if (unsafePath) {
+  const hasUnsafePath = findingPaths.some((p) => !isSafeRelativeRepoPath(p));
+  if (hasUnsafePath) {
     return {
       schema_version: FEEDBACK_LOOP_SCHEMA_VERSION,
       action: 'await_human_gate',
-      reason: `Unsafe finding path rejected fail-closed (${unsafePath}); human gate required.`,
+      reason: 'Unsafe or empty finding path rejected fail-closed; human gate required.',
     };
   }
 
@@ -197,21 +197,10 @@ export function computeFeedbackLoopStep(rawInput: FeedbackLoopInput): FeedbackLo
       };
     }
     if (input.openReviewThreads > 0) {
-      if (input.round >= input.maxRounds) {
-        return {
-          schema_version: FEEDBACK_LOOP_SCHEMA_VERSION,
-          action: 'await_human_gate',
-          reason: `Reached bounded convergence cap (round ${input.round}/${input.maxRounds}); escalating to human review.`,
-        };
-      }
       return {
         schema_version: FEEDBACK_LOOP_SCHEMA_VERSION,
-        action: 'dispatch_isolated_fix',
-        isolation: fb.risk === 'critical' ? 'container-sandbox' : 'git-worktree',
-        targetPaths: [],
-        openThreads: input.openReviewThreads,
-        nextRound: input.round + 1,
-        reason: `Dispatch bounded fix round ${input.round + 1}/${input.maxRounds} across 0 finding path(s) and ${input.openReviewThreads} thread(s).`,
+        action: 'await_human_gate',
+        reason: `Starlight Review passed at ${fb.sha.slice(0, 7)}, but ${input.openReviewThreads} review thread(s) remain open; resolve threads or request human review.`,
       };
     }
     return {
@@ -222,11 +211,11 @@ export function computeFeedbackLoopStep(rawInput: FeedbackLoopInput): FeedbackLo
   }
 
   if (fb.conclusion === 'block') {
-    if (fb.next_action === 'ready_to_merge' || (fb.next_action === 'fix_findings' && fb.blockers_count === 0 && fb.findings.length === 0)) {
+    if (fb.next_action === 'ready_to_merge' || (fb.next_action === 'fix_findings' && fb.findings.length === 0)) {
       return {
         schema_version: FEEDBACK_LOOP_SCHEMA_VERSION,
         action: 'await_human_gate',
-        reason: 'Inconsistent block packet (ready_to_merge or fix_findings with zero blockers/findings); failing closed to human gate.',
+        reason: 'Inconsistent block packet (ready_to_merge or fix_findings without concrete finding paths); failing closed to human gate.',
       };
     }
     if (input.round >= input.maxRounds) {
