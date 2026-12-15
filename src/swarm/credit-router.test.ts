@@ -126,6 +126,16 @@ describe('credit-router', () => {
     assert.equal(normalizeVendorFamily('gpt-5-mini'), 'openai');
     assert.equal(normalizeVendorFamily('codex-mini-latest'), 'openai');
     assert.equal(normalizeVendorFamily('us.anthropic.claude-sonnet-4'), 'anthropic');
+    assert.equal(normalizeVendorFamily('vercel/openai/gpt-5/high'), 'openai');
+
+    // Gateway-wrapped maker identifier must still exclude matching vendor pools on bulk-review
+    const wrappedMakerPicked = selectProviderForTask(
+      SAMPLE_POOLS,
+      { taskKind: 'bulk-review', makerVendor: 'vercel/openai/gpt-5/high', excludeVendors: [], allowSubscriptionFallback: true },
+      NOW_MS,
+    );
+    assert.equal(wrappedMakerPicked.ok, true);
+    if (wrappedMakerPicked.ok) assert.equal(wrappedMakerPicked.selected.id, 'vercel-token-pass');
 
     // Bedrock and codex-mini model strings must be excluded under maker != checker
     const wrappedPools: ProviderPool[] = [

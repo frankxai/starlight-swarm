@@ -78,28 +78,33 @@ function vendorFromModelPrefix(tail: string): string | null {
   return null;
 }
 
+const CANONICAL_VENDORS = new Set([
+  'openai',
+  'anthropic',
+  'google',
+  'deepseek',
+  'xai',
+  'zai',
+  'moonshotai',
+  'cloudflare',
+]);
+
+function matchVendorToken(tok: string): string | null {
+  if (CANONICAL_VENDORS.has(tok)) return tok;
+  if (Object.hasOwn(VENDOR_ALIASES, tok)) return VENDOR_ALIASES[tok];
+  return vendorFromModelPrefix(tok);
+}
+
 export function normalizeVendorFamily(vendorOrModel: string): string {
-  const parts = vendorOrModel.toLowerCase().trim().split('/').filter(Boolean);
+  const lower = vendorOrModel.toLowerCase().trim();
+  const parts = lower.split('/').filter(Boolean);
   if (parts.length === 0) return '';
-  if (parts.length === 1) {
-    const direct = VENDOR_ALIASES[parts[0]] ?? vendorFromModelPrefix(parts[0]);
-    if (direct) return direct;
-    for (const tok of parts[0].split(/[.:]+/).filter(Boolean)) {
-      const m = VENDOR_ALIASES[tok] ?? vendorFromModelPrefix(tok);
-      if (m) return m;
-    }
-    return parts[0];
+  const allTokens = lower.split(/[/.:]+/).filter(Boolean);
+  for (const tok of [...parts, ...allTokens]) {
+    const matched = matchVendorToken(tok);
+    if (matched) return matched;
   }
-  // Check any explicit vendor segment (ignoring routing wrappers like custom-*, vercel, openrouter, models)
-  const tail = parts[parts.length - 1];
-  const byPrefix = vendorFromModelPrefix(tail);
-  const candidate = parts.length >= 2 ? parts[parts.length - 2] : parts[0];
-  if (VENDOR_ALIASES[candidate]) return VENDOR_ALIASES[candidate];
-  if (parts[0] in VENDOR_ALIASES) return VENDOR_ALIASES[parts[0]];
-  if (parts[0] === 'openai' || parts[0] === 'anthropic' || parts[0] === 'google' || parts[0] === 'deepseek' || parts[0] === 'xai' || parts[0] === 'zai') {
-    return parts[0];
-  }
-  return byPrefix ?? candidate;
+  return parts.length >= 2 ? parts[parts.length - 2] : parts[0];
 }
 
 function poolVendors(pool: ProviderPool): string[] {
@@ -108,7 +113,7 @@ function poolVendors(pool: ProviderPool): string[] {
   const lower = pool.modelId.toLowerCase();
   const slashSegs = lower.split('/').filter(Boolean);
   const allTokens = lower.split(/[/.:]+/).filter(Boolean);
-  const mapped = [...slashSegs, ...allTokens].map((s) => VENDOR_ALIASES[s] ?? vendorFromModelPrefix(s) ?? s);
+  const mapped = [...slashSegs, ...allTokens].map((s) => matchVendorToken(s) ?? s);
   return [...new Set([v, m, ...mapped].filter(Boolean))];
 }
 
