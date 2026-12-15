@@ -38,17 +38,17 @@ export const topologyTaskSchema = z
     needsLiveDocs: z.boolean().default(false),
     externalSaasToolsCount: z.number().int().nonnegative().default(0),
     apiSchemaCount: z.number().int().nonnegative().default(0),
-    estimatedRamGb: z.number().min(0.1).max(64).default(1.2),
+    estimatedRamGb: z.number().finite().min(0.1).max(64).default(0.45),
   })
   .strict();
 export type TopologyTask = z.input<typeof topologyTaskSchema>;
 
 export const topologyEnvironmentSchema = z
   .object({
-    localFreeRamGb: z.custom<number>((v) => typeof v === 'number'),
+    localFreeRamGb: z.number().finite().nonnegative(),
     secondaryLaptopOnline: z.boolean().default(false),
-    secondaryFreeRamGb: z.custom<number>((v) => typeof v === 'number').default(0),
-    activeLocalAgents: z.custom<number>((v) => typeof v === 'number').default(0),
+    secondaryFreeRamGb: z.number().finite().nonnegative().default(0),
+    activeLocalAgents: z.number().int().nonnegative().default(0),
     cloudflareWorkersEnabled: z.boolean().default(true),
     cloudflareSandboxEnabled: z.boolean().default(true),
     cloudflareCodeModeEnabled: z.boolean().default(true),
@@ -87,37 +87,60 @@ export interface TopologyRouteDecision {
   rationale: string;
 }
 
-function isValidNonNegativeFinite(n: number): boolean {
-  return Number.isFinite(n) && n >= 0;
-}
-
 function pickMcpTransport(
   task: z.infer<typeof topologyTaskSchema>,
   env: z.infer<typeof topologyEnvironmentSchema>,
-): McpTransport {
+): { transport: McpTransport; constraint: string | null } {
+  // Never route private-local tasks or data through third-party Composio or cloud Dynamic Worker bridges
+  if (task.confidentiality === 'private-local') {
+    const blockedCloudMcp = task.externalSaasToolsCount >= 3 || task.apiSchemaCount >= 3 || task.scope === 'api-automation';
+    return {
+      transport: 'starlight-tool-plane-context7',
+      constraint: blockedCloudMcp
+        ? 'Private-local boundary kept MCP on local starlight-tool-plane-context7 instead of cloud Composio/CodeMode.'
+        : null,
+    };
+  }
   if (task.externalSaasToolsCount >= 3 && env.composioMcpEnabled) {
-    return 'composio-tool-router';
+    return { transport: 'composio-tool-router', constraint: null };
   }
   if ((task.scope === 'api-automation' || task.apiSchemaCount >= 3) && env.cloudflareCodeModeEnabled) {
-    return 'cloudflare-codemode';
+    return { transport: 'cloudflare-codemode', constraint: null };
   }
-  return 'starlight-tool-plane-context7';
+  return { transport: 'starlight-tool-plane-context7', constraint: null };
 }
 
-function secondaryHealthy(env: z.infer<typeof topologyEnvironmentSchema>, requiredGb: number): boolean {
-  return (
-    env.secondaryLaptopOnline &&
-    isValidNonNegativeFinite(env.secondaryFreeRamGb) &&
-    env.secondaryFreeRamGb >= Math.max(SECONDARY_RAM_FLOOR_GB, requiredGb)
-  );
+function secondaryHealthy(env: z.infer<typeof topologyEnvironmentSchema>, estimatedRamGb: number): boolean {
+  return env.secondaryLaptopOnline && env.secondaryFreeRamGb >= SECONDARY_RAM_FLOOR_GB + estimatedRamGb;
 }
 
 export function selectExecutionTopology(
-  rawTask: TopologyTask,
-  rawEnv: TopologyEnvironment,
+  rawTask: TopologyTask | unknown,
+  rawEnv: TopologyEnvironment | unknown,
 ): TopologyRouteDecision {
-  const task = topologyTaskSchema.parse(rawTask);
-  const env = topologyEnvironmentSchema.parse(rawEnv);
+  const parsedTask = topologyTaskSchema.safeParse(rawTask);
+  const parsedEnv = topologyEnvironmentSchema.safeParse(rawEnv);
+
+  if (!parsedTask.success || !parsedEnv.success) {
+    const issues = [
+      ...(parsedTask.success ? [] : parsedTask.error.issues.map((i) => `task.${i.path.join('.') || 'root'}: ${i.message}`)),
+      ...(parsedEnv.success ? [] : parsedEnv.error.issues.map((i) => `env.${i.path.join('.') || 'root'}: ${i.message}`)),
+    ];
+    return {
+      schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
+      ok: false,
+      executionShape: 'single-deep-lead',
+      targetRuntime: 'await_ram_relief',
+      maxConcurrentLocalWorkers: 0,
+      mcpTransport: 'starlight-tool-plane-context7',
+      useContext7: false,
+      constraints: [`Invalid or missing task/host telemetry; failing closed (${issues.slice(0, 3).join('; ')}).`],
+      rationale: 'Refused autonomous placement because task or host RAM telemetry failed validation.',
+    };
+  }
+
+  const task = parsedTask.data;
+  const env = parsedEnv.data;
   const constraints: string[] = [];
 
   const executionShape: ExecutionShape =
@@ -129,34 +152,22 @@ export function selectExecutionTopology(
         ? 'bounded-parallel-swarm'
         : 'single-deep-lead';
 
-  if (
-    !isValidNonNegativeFinite(env.localFreeRamGb) ||
-    !isValidNonNegativeFinite(env.activeLocalAgents) ||
-    !Number.isInteger(env.activeLocalAgents)
-  ) {
-    constraints.push('Invalid local host telemetry (NaN, negative, or non-integer activeLocalAgents); failing closed.');
-    return {
-      schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
-      ok: false,
-      executionShape,
-      targetRuntime: 'await_ram_relief',
-      maxConcurrentLocalWorkers: 0,
-      mcpTransport: 'starlight-tool-plane-context7',
-      useContext7: task.needsLiveDocs,
-      constraints,
-      rationale: 'Refused autonomous placement because local RAM/agent telemetry is invalid.',
-    };
-  }
-
-  const mcpTransport = pickMcpTransport(task, env);
+  const { transport: mcpTransport, constraint: mcpConstraint } = pickMcpTransport(task, env);
+  if (mcpConstraint) constraints.push(mcpConstraint);
   const useContext7 = task.needsLiveDocs;
-  const fullLocalNeed = Math.max(LOCAL_RAM_FLOOR_GB, task.estimatedRamGb);
 
   const tryLocalFallback = (prefixReason: string): TopologyRouteDecision => {
-    if (env.localFreeRamGb >= fullLocalNeed && env.activeLocalAgents === 0) {
+    const headroomGb = env.localFreeRamGb - LOCAL_RAM_FLOOR_GB;
+    const parallelCapacity = headroomGb > 0 ? Math.floor(headroomGb / task.estimatedRamGb) : 0;
+
+    if (
+      env.activeLocalAgents === 0 &&
+      env.localFreeRamGb >= LOCAL_RAM_FLOOR_GB + task.estimatedRamGb &&
+      (executionShape !== 'bounded-parallel-swarm' || parallelCapacity >= 2 || task.independentSubtasks <= 1)
+    ) {
       const workers =
         executionShape === 'bounded-parallel-swarm'
-          ? Math.max(1, Math.min(task.independentSubtasks, Math.floor(env.localFreeRamGb / Math.max(1.5, task.estimatedRamGb))))
+          ? Math.max(1, Math.min(Math.max(1, task.independentSubtasks), parallelCapacity))
           : 1;
       return {
         schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
@@ -167,12 +178,12 @@ export function selectExecutionTopology(
         mcpTransport,
         useContext7,
         constraints,
-        rationale: `${prefixReason}Selected primary-laptop-local (${env.localFreeRamGb.toFixed(2)} GB free >= ${fullLocalNeed.toFixed(2)} GB floor).`,
+        rationale: `${prefixReason}Selected primary-laptop-local (${env.localFreeRamGb.toFixed(2)} GB free preserving ${LOCAL_RAM_FLOOR_GB.toFixed(1)} GB headroom).`,
       };
     }
 
     if (secondaryHealthy(env, task.estimatedRamGb)) {
-      constraints.push('Primary workstation below floor or busy; offloading off YogaBook to C940 secondary node.');
+      constraints.push(`Offloading off YogaBook to C940 secondary node (${env.secondaryFreeRamGb.toFixed(2)} GB free >= ${(SECONDARY_RAM_FLOOR_GB + task.estimatedRamGb).toFixed(2)} GB).`);
       return {
         schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
         ok: true,
@@ -182,12 +193,18 @@ export function selectExecutionTopology(
         mcpTransport,
         useContext7,
         constraints,
-        rationale: `${prefixReason}Offloaded local-private workload to secondary-laptop-c940 (${env.secondaryFreeRamGb.toFixed(2)} GB free).`,
+        rationale: `${prefixReason}Offloaded local workload to secondary-laptop-c940 (${env.secondaryFreeRamGb.toFixed(2)} GB free).`,
       };
     }
 
-    if (env.localFreeRamGb >= LOCAL_SERIAL_MIN_GB && env.activeLocalAgents === 0 && executionShape === 'single-deep-lead') {
-      constraints.push(`Serialized local execution only (${env.localFreeRamGb.toFixed(2)} GB free < ${LOCAL_RAM_FLOOR_GB.toFixed(1)} GB parallel floor); max 1 process.`);
+    if (
+      env.activeLocalAgents === 0 &&
+      executionShape === 'single-deep-lead' &&
+      env.localFreeRamGb >= Math.max(LOCAL_SERIAL_MIN_GB, task.estimatedRamGb)
+    ) {
+      constraints.push(
+        `Serialized local execution only (${env.localFreeRamGb.toFixed(2)} GB free >= ${Math.max(LOCAL_SERIAL_MIN_GB, task.estimatedRamGb).toFixed(2)} GB need); max 1 process.`,
+      );
       return {
         schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
         ok: true,
@@ -202,10 +219,17 @@ export function selectExecutionTopology(
     }
 
     if (env.activeLocalAgents > 0) {
-      constraints.push(`activeLocalAgents=${env.activeLocalAgents}: concurrent heavy local spawns prohibited below ${LOCAL_RAM_FLOOR_GB.toFixed(1)} GB.`);
+      constraints.push(
+        env.localFreeRamGb >= LOCAL_RAM_FLOOR_GB + task.estimatedRamGb
+          ? `activeLocalAgents=${env.activeLocalAgents}: wait for active local agent completion to avoid lock contention.`
+          : `activeLocalAgents=${env.activeLocalAgents}: concurrent local spawn prohibited below ${(LOCAL_RAM_FLOOR_GB + task.estimatedRamGb).toFixed(1)} GB.`,
+      );
     }
-    if (executionShape === 'bounded-parallel-swarm') {
-      constraints.push(`Parallel swarm blocked at ${env.localFreeRamGb.toFixed(2)} GB free; collapse to single-deep-lead or wait for RAM relief.`);
+    if (task.estimatedRamGb > env.localFreeRamGb) {
+      constraints.push(`estimatedRamGb=${task.estimatedRamGb.toFixed(2)} GB exceeds localFreeRamGb=${env.localFreeRamGb.toFixed(2)} GB.`);
+    }
+    if (executionShape === 'bounded-parallel-swarm' && parallelCapacity < 2) {
+      constraints.push(`Parallel swarm blocked: headroom (${Math.max(0, headroomGb).toFixed(2)} GB above ${LOCAL_RAM_FLOOR_GB.toFixed(1)} GB floor) cannot host parallel workers.`);
     }
     if (task.confidentiality === 'private-local') {
       constraints.push('confidentiality=private-local prohibits cloud spill; fail-closed await_ram_relief.');
@@ -231,36 +255,7 @@ export function selectExecutionTopology(
     return tryLocalFallback('');
   }
 
-  // Cloud-safe, zero local repo write: maximize Cloudflare edge/DO/Sandbox + Nous Portal $0 + secondary Hermes
-  if (task.scope === 'visual-qa' || task.scope === 'triage') {
-    if (env.cloudflareWorkersEnabled) {
-      return {
-        schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
-        ok: true,
-        executionShape: 'edge-autonomous-loop',
-        targetRuntime: 'cloudflare-clef-edge',
-        maxConcurrentLocalWorkers: 0,
-        mcpTransport,
-        useContext7,
-        constraints: [...constraints, 'Zero-RAM local cost: System-One Clef edge execution ($0 output token billing).'],
-        rationale: `Routed cloud-safe ${task.scope} directly to cloudflare-clef-edge.`,
-      };
-    }
-    if (env.nousPortalFreeTierAvailable) {
-      return {
-        schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
-        ok: true,
-        executionShape: 'edge-autonomous-loop',
-        targetRuntime: 'nous-portal-free',
-        maxConcurrentLocalWorkers: 0,
-        mcpTransport,
-        useContext7,
-        constraints: [...constraints, 'Overflow onto Nous Research Portal $0 free-tier designated models.'],
-        rationale: `Routed cloud-safe ${task.scope} to nous-portal-free while Workers disabled.`,
-      };
-    }
-  }
-
+  // Cloud-safe, zero local repo write: evaluate strict runtime requirements BEFORE stateless overflow tiers
   if (task.needsContainerSandbox) {
     if (env.cloudflareWorkersEnabled && env.cloudflareSandboxEnabled) {
       return {
@@ -288,6 +283,30 @@ export function selectExecutionTopology(
         rationale: 'Routed cloud-safe containerized task to github-actions-free.',
       };
     }
+    if (secondaryHealthy(env, task.estimatedRamGb)) {
+      return {
+        schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
+        ok: true,
+        executionShape,
+        targetRuntime: 'hermes-secondary-node',
+        maxConcurrentLocalWorkers: 0,
+        mcpTransport,
+        useContext7,
+        constraints: [...constraints, 'Secondary node hosts sandboxed container workload without stateless LLM loss.'],
+        rationale: 'Routed containerized task to hermes-secondary-node because cloud sandboxes are disabled.',
+      };
+    }
+    return {
+      schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
+      ok: false,
+      executionShape,
+      targetRuntime: 'await_ram_relief',
+      maxConcurrentLocalWorkers: 0,
+      mcpTransport,
+      useContext7,
+      constraints: [...constraints, 'needsContainerSandbox=true cannot degrade silently to stateless inference.'],
+      rationale: 'Refused stateless placement for container-sandbox task because all container runtimes are unavailable.',
+    };
   }
 
   if (task.needsStatefulLoop || task.scope === 'edge-daemon') {
@@ -302,6 +321,59 @@ export function selectExecutionTopology(
         useContext7,
         constraints: [...constraints, 'Stateful Cloudflare Agents SDK + Durable Objects SQL + Queues daemon; 0 local RAM used.'],
         rationale: 'Routed persistent autonomous loop to cloudflare-agents-do.',
+      };
+    }
+    if (secondaryHealthy(env, task.estimatedRamGb)) {
+      return {
+        schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
+        ok: true,
+        executionShape,
+        targetRuntime: 'hermes-secondary-node',
+        maxConcurrentLocalWorkers: 0,
+        mcpTransport,
+        useContext7,
+        constraints: [...constraints, 'Secondary Hermes daemon preserves local state while Cloudflare Workers are unavailable.'],
+        rationale: 'Routed stateful loop to hermes-secondary-node.',
+      };
+    }
+    return {
+      schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
+      ok: false,
+      executionShape,
+      targetRuntime: 'await_ram_relief',
+      maxConcurrentLocalWorkers: 0,
+      mcpTransport,
+      useContext7,
+      constraints: [...constraints, 'needsStatefulLoop=true cannot fall back to stateless single-turn inference.'],
+      rationale: 'Refused stateless placement for stateful loop while Cloudflare Workers and secondary node are unavailable.',
+    };
+  }
+
+  if (task.scope === 'visual-qa' || task.scope === 'triage') {
+    if (env.cloudflareWorkersEnabled) {
+      return {
+        schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
+        ok: true,
+        executionShape: 'edge-autonomous-loop',
+        targetRuntime: 'cloudflare-clef-edge',
+        maxConcurrentLocalWorkers: 0,
+        mcpTransport,
+        useContext7,
+        constraints: [...constraints, 'Zero-RAM local cost: System-One Clef edge execution ($0 output token billing).'],
+        rationale: `Routed cloud-safe ${task.scope} directly to cloudflare-clef-edge.`,
+      };
+    }
+    if (env.nousPortalFreeTierAvailable) {
+      return {
+        schema_version: TOPOLOGY_ROUTE_SCHEMA_VERSION,
+        ok: true,
+        executionShape: 'edge-autonomous-loop',
+        targetRuntime: 'nous-portal-free',
+        maxConcurrentLocalWorkers: 0,
+        mcpTransport,
+        useContext7,
+        constraints: [...constraints, 'Overflow onto Nous Research Portal $0 free-tier designated models.'],
+        rationale: `Routed cloud-safe ${task.scope} to nous-portal-free while Workers disabled.`,
       };
     }
   }
