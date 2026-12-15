@@ -8,6 +8,14 @@ export const FEEDBACK_LOOP_SCHEMA_VERSION = 'starlight.feedback-loop.v1' as cons
 const FEEDBACK_START = '<!-- starlight-check-feedback:v1 ';
 const FEEDBACK_END = ' -->';
 
+const FRANK_PATH_RE = /(^\.github\/workflows\/|^package\.json$|^package-lock\.json$|^pnpm-lock\.yaml$|(^|\/)(auth|oauth|billing|payments?|checkout|stripe|polar|dns|secrets?)(\/|\.|$))/i;
+
+export function isSafeRelativeRepoPath(p: string): boolean {
+  if (!p || p.startsWith('/') || p.startsWith('\\') || /^[a-zA-Z]:/.test(p) || p.includes('\0')) return false;
+  const segs = p.split(/[\\/]+/);
+  return !segs.some((s) => s === '..' || s === '.');
+}
+
 export const swarmFeedbackFindingSchema = z
   .object({
     severity: z.string().min(1),
@@ -40,6 +48,7 @@ export type SwarmFeedbackPacket = z.infer<typeof swarmFeedbackPacketSchema>;
 export const feedbackLoopInputSchema = z
   .object({
     feedback: swarmFeedbackPacketSchema.nullable(),
+    expectedHeadSha: z.string().min(7).nullable().default(null),
     round: z.number().int().min(1),
     maxRounds: z.number().int().min(1).max(5).default(3),
     openReviewThreads: z.number().int().nonnegative().default(0),
@@ -87,12 +96,15 @@ export const feedbackLoopActionSchema = z.discriminatedUnion('action', [
 ]);
 export type FeedbackLoopDecision = z.infer<typeof feedbackLoopActionSchema>;
 
+/** Parses the trailing starlight.check-feedback.v1 marker block fail-closed; prefer parseVerifiedCheckFeedbackComment for untrusted GitHub comments. */
 export function parseCheckFeedbackComment(commentBody: string): SwarmFeedbackPacket | null {
-  const start = commentBody.indexOf(FEEDBACK_START);
+  const start = commentBody.lastIndexOf(FEEDBACK_START);
   if (start < 0) return null;
   const payloadStart = start + FEEDBACK_START.length;
   const end = commentBody.indexOf(FEEDBACK_END, payloadStart);
   if (end < 0) return null;
+  // Trailing anchor: refuse spoofed prose after the feedback block terminator
+  if (commentBody.slice(end + FEEDBACK_END.length).trim().length > 0) return null;
   try {
     const raw: unknown = JSON.parse(commentBody.slice(payloadStart, end));
     const res = swarmFeedbackPacketSchema.safeParse(raw);
@@ -100,6 +112,18 @@ export function parseCheckFeedbackComment(commentBody: string): SwarmFeedbackPac
   } catch {
     return null;
   }
+}
+
+export function parseVerifiedCheckFeedbackComment(
+  comment: { body?: string | null; performed_via_github_app?: { id?: number | null } | null },
+  expectedAppId: number,
+  expectedSha: string,
+): SwarmFeedbackPacket | null {
+  if (!Number.isInteger(expectedAppId) || expectedAppId <= 0) return null;
+  if (comment.performed_via_github_app?.id !== expectedAppId) return null;
+  const parsed = parseCheckFeedbackComment(comment.body ?? '');
+  if (!parsed || parsed.sha.toLowerCase() !== expectedSha.toLowerCase()) return null;
+  return parsed;
 }
 
 export function computeFeedbackLoopStep(rawInput: FeedbackLoopInput): FeedbackLoopDecision {
@@ -113,7 +137,9 @@ export function computeFeedbackLoopStep(rawInput: FeedbackLoopInput): FeedbackLo
     };
   }
 
-  if (input.hasFrankPaths) {
+  const findingPaths = (input.feedback?.findings ?? []).map((f) => f.path).filter(Boolean);
+  const frankTriggered = input.hasFrankPaths || findingPaths.some((p) => FRANK_PATH_RE.test(p));
+  if (frankTriggered) {
     return {
       schema_version: FEEDBACK_LOOP_SCHEMA_VERSION,
       action: 'await_human_gate',
@@ -130,7 +156,22 @@ export function computeFeedbackLoopStep(rawInput: FeedbackLoopInput): FeedbackLo
   }
 
   const fb = input.feedback;
+  if (input.expectedHeadSha && fb.sha.toLowerCase() !== input.expectedHeadSha.toLowerCase()) {
+    return {
+      schema_version: FEEDBACK_LOOP_SCHEMA_VERSION,
+      action: 'await_check_result',
+      reason: `Feedback SHA (${fb.sha.slice(0, 7)}) does not match expected head SHA (${input.expectedHeadSha.slice(0, 7)}); wait for fresh review.`,
+    };
+  }
+
   if (fb.conclusion === 'pass' && fb.next_action === 'ready_to_merge' && input.openReviewThreads === 0) {
+    if (fb.blockers_count > 0 || fb.findings.length > 0) {
+      return {
+        schema_version: FEEDBACK_LOOP_SCHEMA_VERSION,
+        action: 'await_human_gate',
+        reason: 'Inconsistent pass packet carries blockers/findings; failing closed to human gate.',
+      };
+    }
     return {
       schema_version: FEEDBACK_LOOP_SCHEMA_VERSION,
       action: 'ready_to_merge',
@@ -155,15 +196,15 @@ export function computeFeedbackLoopStep(rawInput: FeedbackLoopInput): FeedbackLo
   }
 
   if (fb.next_action === 'fix_findings' || input.openReviewThreads > 0) {
-    const uniquePaths = [...new Set(fb.findings.map((f) => f.path).filter(Boolean))];
+    const safePaths = [...new Set(findingPaths.filter(isSafeRelativeRepoPath))];
     return {
       schema_version: FEEDBACK_LOOP_SCHEMA_VERSION,
       action: 'dispatch_isolated_fix',
       isolation: fb.risk === 'critical' ? 'container-sandbox' : 'git-worktree',
-      targetPaths: uniquePaths,
+      targetPaths: safePaths,
       openThreads: input.openReviewThreads,
       nextRound: input.round + 1,
-      reason: `Dispatch bounded fix round ${input.round + 1}/${input.maxRounds} across ${uniquePaths.length} finding path(s) and ${input.openReviewThreads} thread(s).`,
+      reason: `Dispatch bounded fix round ${input.round + 1}/${input.maxRounds} across ${safePaths.length} finding path(s) and ${input.openReviewThreads} thread(s).`,
     };
   }
 

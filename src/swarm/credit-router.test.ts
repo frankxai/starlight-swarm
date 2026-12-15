@@ -78,7 +78,7 @@ describe('credit-router', () => {
     }
   });
 
-  it('enforces maker != checker vendor exclusion across aliases (codex -> openai)', () => {
+  it('enforces maker != checker vendor exclusion across aliases, gateway wrappers, and multi-segment modelIds', () => {
     const res = selectProviderForTask(
       SAMPLE_POOLS,
       { taskKind: 'bulk-review', makerVendor: 'codex', excludeVendors: [], allowSubscriptionFallback: true },
@@ -89,8 +89,105 @@ describe('credit-router', () => {
       assert.equal(res.selected.id, 'vercel-token-pass');
       assert.equal(res.normalizedVendor, 'deepseek');
     }
+
+    // Gateway pool carrying vendor='vercel' + modelId='openai/gpt-5/high' must still be excluded for codex maker
+    const gatewayMasked: ProviderPool[] = [
+      {
+        id: 'vercel-masked-openai',
+        vendor: 'vercel',
+        modelId: 'openai/gpt-5/high',
+        tier: 'bulk-credit',
+        remainingUsd: 100,
+        expiresAtIso: '2026-12-20T00:00:00Z',
+        weeklyQuotaPct: null,
+        enabled: true,
+      },
+      {
+        id: 'vercel-deepseek',
+        vendor: 'vercel',
+        modelId: 'deepseek/deepseek-v4.1-flash',
+        tier: 'bulk-credit',
+        remainingUsd: 100,
+        expiresAtIso: '2027-01-15T00:00:00Z',
+        weeklyQuotaPct: null,
+        enabled: true,
+      },
+    ];
+    const picked = selectProviderForTask(
+      gatewayMasked,
+      { taskKind: 'bulk-review', makerVendor: 'codex', excludeVendors: [], allowSubscriptionFallback: true },
+      NOW_MS,
+    );
+    assert.equal(picked.ok, true);
+    if (picked.ok) assert.equal(picked.selected.id, 'vercel-deepseek');
+
     assert.equal(normalizeVendorFamily('google-ai-studio/gemini-2.5-pro'), 'google');
     assert.equal(normalizeVendorFamily('z-ai/glm-5'), 'zai');
+    assert.equal(normalizeVendorFamily('gpt-5-mini'), 'openai');
+    assert.equal(normalizeVendorFamily('claude-sonnet-4'), 'anthropic');
+  });
+
+  it('rejects expired/timezone-less dates, unknown subscription quotas, and >=95% quota caps fail-closed', () => {
+    const badPools: ProviderPool[] = [
+      {
+        id: 'expired-credit',
+        vendor: 'openai',
+        modelId: 'openai/gpt-5',
+        tier: 'bulk-credit',
+        remainingUsd: 50,
+        expiresAtIso: '2026-12-01T00:00:00Z',
+        weeklyQuotaPct: null,
+        enabled: true,
+      },
+      {
+        id: 'malformed-date',
+        vendor: 'openai',
+        modelId: 'openai/gpt-5',
+        tier: 'bulk-credit',
+        remainingUsd: 50,
+        expiresAtIso: 'not-a-date',
+        weeklyQuotaPct: null,
+        enabled: true,
+      },
+      {
+        id: 'tzless-date',
+        vendor: 'openai',
+        modelId: 'openai/gpt-5',
+        tier: 'bulk-credit',
+        remainingUsd: 50,
+        expiresAtIso: '2026-12-28T23:59:59',
+        weeklyQuotaPct: null,
+        enabled: true,
+      },
+      {
+        id: 'null-quota-sub',
+        vendor: 'anthropic',
+        modelId: 'claude-sonnet-4',
+        tier: 'subscription',
+        remainingUsd: null,
+        expiresAtIso: null,
+        weeklyQuotaPct: null,
+        enabled: true,
+      },
+      {
+        id: 'exhausted-sub',
+        vendor: 'anthropic',
+        modelId: 'claude-sonnet-4',
+        tier: 'subscription',
+        remainingUsd: null,
+        expiresAtIso: null,
+        weeklyQuotaPct: 95,
+        enabled: true,
+      },
+    ];
+
+    const res = selectProviderForTask(
+      badPools,
+      { taskKind: 'bulk-review', makerVendor: 'google', excludeVendors: [], allowSubscriptionFallback: true },
+      NOW_MS,
+    );
+    assert.equal(res.ok, false);
+    assert.equal(res.skippedReasons.length, 5);
   });
 
   it('reserves Claude Max subscription for architecture-flagship while protecting it on mechanical tasks when quota >= 35%', () => {
@@ -102,7 +199,6 @@ describe('credit-router', () => {
     assert.equal(archRes.ok, true);
     if (archRes.ok) assert.equal(archRes.selected.id, 'claude-max');
 
-    // Only subscription left with quota >= 35% and allowSubscriptionFallback=false -> fails closed
     const strictMech = selectProviderForTask(
       [SAMPLE_POOLS[3]],
       { taskKind: 'coding-mechanical', makerVendor: 'openai', excludeVendors: [], allowSubscriptionFallback: false },

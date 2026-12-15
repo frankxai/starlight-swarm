@@ -12,6 +12,7 @@ export const CREDIT_ROUTE_SCHEMA_VERSION = 'starlight.credit-route.v1' as const;
 const EXPIRY_PRIORITY_WINDOW_MS = 21 * 24 * 60 * 60 * 1000;
 const SUBSCRIPTION_PROTECT_PCT = 35;
 const SUBSCRIPTION_HARD_STOP_PCT = 95;
+const TZ_AWARE_ISO_RE = /(?:Z|[+-]\d{2}:\d{2})$/i;
 
 export const providerPoolTierSchema = z.enum(['edge-decision', 'bulk-credit', 'subscription', 'payg']);
 export type ProviderPoolTier = z.infer<typeof providerPoolTierSchema>;
@@ -66,10 +67,44 @@ const VENDOR_ALIASES: Record<string, string> = {
   codex: 'openai',
 };
 
+function vendorFromModelPrefix(tail: string): string | null {
+  if (/^(gpt-|o[134]-|o[134]$|chatgpt-)/.test(tail)) return 'openai';
+  if (/^claude/.test(tail)) return 'anthropic';
+  if (/^gemini/.test(tail)) return 'google';
+  if (/^grok/.test(tail)) return 'xai';
+  if (/^glm-/.test(tail)) return 'zai';
+  if (/^deepseek/.test(tail)) return 'deepseek';
+  if (/^kimi/.test(tail)) return 'moonshotai';
+  return null;
+}
+
 export function normalizeVendorFamily(vendorOrModel: string): string {
   const parts = vendorOrModel.toLowerCase().trim().split('/').filter(Boolean);
-  const raw = parts.length >= 2 ? parts[parts.length - 2] : (parts[0] ?? '');
-  return VENDOR_ALIASES[raw] ?? raw;
+  if (parts.length === 0) return '';
+  if (parts.length === 1) {
+    return VENDOR_ALIASES[parts[0]] ?? vendorFromModelPrefix(parts[0]) ?? parts[0];
+  }
+  // Check any explicit vendor segment (ignoring routing wrappers like custom-*, vercel, openrouter, models)
+  const tail = parts[parts.length - 1];
+  const byPrefix = vendorFromModelPrefix(tail);
+  const candidate = parts.length >= 2 ? parts[parts.length - 2] : parts[0];
+  if (VENDOR_ALIASES[candidate]) return VENDOR_ALIASES[candidate];
+  if (parts[0] in VENDOR_ALIASES) return VENDOR_ALIASES[parts[0]];
+  if (parts[0] === 'openai' || parts[0] === 'anthropic' || parts[0] === 'google' || parts[0] === 'deepseek' || parts[0] === 'xai' || parts[0] === 'zai') {
+    return parts[0];
+  }
+  return byPrefix ?? candidate;
+}
+
+function poolVendors(pool: ProviderPool): string[] {
+  const v = normalizeVendorFamily(pool.vendor);
+  const m = normalizeVendorFamily(pool.modelId);
+  const segs = pool.modelId
+    .toLowerCase()
+    .split('/')
+    .filter(Boolean)
+    .map((s) => VENDOR_ALIASES[s] ?? vendorFromModelPrefix(s) ?? s);
+  return [...new Set([v, m, ...segs].filter(Boolean))];
 }
 
 export type CreditRouteDecision =
@@ -111,20 +146,29 @@ export function selectProviderForTask(
       skippedReasons.push(`${pool.id}: disabled`);
       continue;
     }
-    const vendor = normalizeVendorFamily(pool.vendor);
-    if (excluded.has(vendor)) {
-      skippedReasons.push(`${pool.id}: excluded vendor (${vendor})`);
+    const families = poolVendors(pool);
+    const conflict = families.find((f) => excluded.has(f));
+    if (conflict) {
+      skippedReasons.push(`${pool.id}: excluded vendor (${conflict})`);
       continue;
     }
     if (pool.expiresAtIso !== null) {
       const exp = Date.parse(pool.expiresAtIso);
-      if (Number.isFinite(exp) && exp <= nowMs) {
+      if (!TZ_AWARE_ISO_RE.test(pool.expiresAtIso) || !Number.isFinite(exp)) {
+        skippedReasons.push(`${pool.id}: invalid or timezone-less expiresAtIso (${pool.expiresAtIso})`);
+        continue;
+      }
+      if (exp <= nowMs) {
         skippedReasons.push(`${pool.id}: expired at ${pool.expiresAtIso}`);
         continue;
       }
     }
     if (pool.tier === 'subscription') {
-      const pct = pool.weeklyQuotaPct ?? 0;
+      if (pool.weeklyQuotaPct === null) {
+        skippedReasons.push(`${pool.id}: unknown subscription weeklyQuotaPct`);
+        continue;
+      }
+      const pct = pool.weeklyQuotaPct;
       if (pct >= SUBSCRIPTION_HARD_STOP_PCT) {
         skippedReasons.push(`${pool.id}: subscription quota ${pct}% >= ${SUBSCRIPTION_HARD_STOP_PCT}%`);
         continue;
@@ -167,7 +211,7 @@ export function selectProviderForTask(
       return 90;
     }
 
-    // bulk-review & coding-mechanical: burn expiring credits before Dec/monthly cycles, shield subscriptions
+    // bulk-review & coding-mechanical: burn expiring credits before monthly cycles, shield subscriptions
     if (p.tier === 'bulk-credit') {
       if (isExpiringSoon) return 0 + (expMs - nowMs) / EXPIRY_PRIORITY_WINDOW_MS;
       return 15;
@@ -178,8 +222,12 @@ export function selectProviderForTask(
     return pct >= SUBSCRIPTION_PROTECT_PCT ? 95 + pct / 100 : 70 + pct / 100;
   };
 
-  const ranked = [...eligible].sort((a, b) => scorePool(a) - scorePool(b));
+  const ranked = [...eligible].sort((a, b) => {
+    const diff = scorePool(a) - scorePool(b);
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
   const selected = ranked[0];
+  const primaryFamily = normalizeVendorFamily(selected.modelId) || normalizeVendorFamily(selected.vendor);
   const expMs = selected.expiresAtIso ? Date.parse(selected.expiresAtIso) : Number.POSITIVE_INFINITY;
   const expiringTag =
     Number.isFinite(expMs) && expMs - nowMs <= EXPIRY_PRIORITY_WINDOW_MS
@@ -190,7 +238,7 @@ export function selectProviderForTask(
     schema_version: CREDIT_ROUTE_SCHEMA_VERSION,
     ok: true,
     selected,
-    normalizedVendor: normalizeVendorFamily(selected.vendor),
+    normalizedVendor: primaryFamily,
     rationale: `Selected ${selected.id} [${selected.tier}, model=${selected.modelId}] for ${task.taskKind}${expiringTag}`,
     skippedReasons,
   };
