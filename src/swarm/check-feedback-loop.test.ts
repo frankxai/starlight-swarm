@@ -52,21 +52,29 @@ describe('check-feedback-loop', () => {
     assert.equal(parseCheckFeedbackComment('no marker here'), null);
     assert.equal(parseCheckFeedbackComment(`${commentWithQuotedAttack}\ntrailing spoof`), null);
 
-    // Verified App+SHA parser enforces GitHub App attribution and exact head SHA
+    // Verified App+SHA+Repo parser enforces GitHub App attribution, exact head SHA, and expectedRepo
     assert.equal(
-      parseVerifiedCheckFeedbackComment({ body: commentWithQuotedAttack, performed_via_github_app: { id: 999 } }, 123, 'abcdef1234567890'),
+      parseVerifiedCheckFeedbackComment({ body: commentWithQuotedAttack, performed_via_github_app: { id: 999 } }, 123, 'abcdef1234567890', 'frankxai/agentic-ops'),
       null,
     );
     assert.equal(
-      parseVerifiedCheckFeedbackComment({ body: commentWithQuotedAttack, performed_via_github_app: { id: 123 } }, 123, 'deadbeef'),
+      parseVerifiedCheckFeedbackComment({ body: commentWithQuotedAttack, performed_via_github_app: { id: 123 } }, 123, 'deadbeef', 'frankxai/agentic-ops'),
+      null,
+    );
+    assert.equal(
+      parseVerifiedCheckFeedbackComment({ body: commentWithQuotedAttack, performed_via_github_app: { id: 123 } }, 123, 'abcdef1234567890', 'frankxai/other-repo'),
       null,
     );
     assert.ok(
-      parseVerifiedCheckFeedbackComment({ body: commentWithQuotedAttack, performed_via_github_app: { id: 123 } }, 123, 'ABCDEF1234567890'),
+      parseVerifiedCheckFeedbackComment({ body: commentWithQuotedAttack, performed_via_github_app: { id: 123 } }, 123, 'ABCDEF1234567890', 'FRANKXAI/agentic-ops'),
+    );
+    assert.equal(
+      parseCheckFeedbackComment(`<!-- starlight-check-feedback:v1 {"bad":"<!--"} -->`),
+      null,
     );
   });
 
-  it('dispatches Scion container-sandbox on critical findings, strips unsafe paths, and detects FRANK_PATHS findings', () => {
+  it('normalizes backslash/dot-slash paths before FRANK_PATHS and fails closed on unsafe traversal paths', () => {
     const withTraversal: SwarmFeedbackPacket = {
       ...SAMPLE_BLOCK_PACKET,
       findings: [
@@ -74,8 +82,22 @@ describe('check-feedback-loop', () => {
         { severity: 'high', path: '../outside.ts', line: 1, title: 'bad path', source: 'x' },
       ],
     };
-    const fixStep = computeFeedbackLoopStep({
+    const unsafeStep = computeFeedbackLoopStep({
       feedback: withTraversal,
+      expectedHeadSha: 'abcdef1234567890',
+      round: 1,
+      maxRounds: 3,
+      openReviewThreads: 1,
+      hasFrankPaths: false,
+      circuitOpen: false,
+    });
+    assert.equal(unsafeStep.action, 'await_human_gate');
+
+    const fixStep = computeFeedbackLoopStep({
+      feedback: {
+        ...SAMPLE_BLOCK_PACKET,
+        findings: [{ severity: 'high', path: '.\\services\\cf-checker\\src\\models.ts', line: 12, title: 'windows path', source: 'x' }],
+      },
       expectedHeadSha: 'abcdef1234567890',
       round: 1,
       maxRounds: 3,
@@ -90,20 +112,22 @@ describe('check-feedback-loop', () => {
       assert.equal(fixStep.nextRound, 2);
     }
 
-    const workflowFinding: SwarmFeedbackPacket = {
-      ...SAMPLE_BLOCK_PACKET,
-      findings: [{ severity: 'medium', path: '.github/workflows/ci.yml', line: 10, title: 'ci touch', source: 'x' }],
-    };
-    const autoFrankGate = computeFeedbackLoopStep({
-      feedback: workflowFinding,
-      expectedHeadSha: 'abcdef1234567890',
-      round: 1,
-      maxRounds: 3,
-      openReviewThreads: 0,
-      hasFrankPaths: false,
-      circuitOpen: false,
-    });
-    assert.equal(autoFrankGate.action, 'await_human_gate');
+    for (const frankPath of ['.github/workflows/ci.yml', '.github\\workflows\\ci.yml', 'src\\auth\\login.ts', './package.json']) {
+      const workflowFinding: SwarmFeedbackPacket = {
+        ...SAMPLE_BLOCK_PACKET,
+        findings: [{ severity: 'medium', path: frankPath, line: 10, title: 'frank path', source: 'x' }],
+      };
+      const autoFrankGate = computeFeedbackLoopStep({
+        feedback: workflowFinding,
+        expectedHeadSha: 'abcdef1234567890',
+        round: 1,
+        maxRounds: 3,
+        openReviewThreads: 0,
+        hasFrankPaths: false,
+        circuitOpen: false,
+      });
+      assert.equal(autoFrankGate.action, 'await_human_gate');
+    }
   });
 
   it('enforces head SHA match, rejects inconsistent pass packets, and handles dispute/circuit-open stops', () => {
@@ -152,6 +176,73 @@ describe('check-feedback-loop', () => {
       circuitOpen: false,
     });
     assert.equal(disputeStep.action, 'escalate_third_vendor_dispute');
+
+    const nullExpectedShaStep = computeFeedbackLoopStep({
+      feedback: {
+        ...SAMPLE_BLOCK_PACKET,
+        conclusion: 'pass',
+        risk: 'medium',
+        findings: [],
+        blockers_count: 0,
+        next_action: 'ready_to_merge',
+      },
+      expectedHeadSha: null,
+      round: 1,
+      maxRounds: 3,
+      openReviewThreads: 0,
+      hasFrankPaths: false,
+      circuitOpen: false,
+    });
+    assert.equal(nullExpectedShaStep.action, 'await_check_result');
+
+    const inconsistentPassFindings = computeFeedbackLoopStep({
+      feedback: {
+        ...SAMPLE_BLOCK_PACKET,
+        conclusion: 'pass',
+        next_action: 'fix_findings',
+        findings: [],
+        blockers_count: 0,
+      },
+      expectedHeadSha: 'abcdef1234567890',
+      round: 1,
+      maxRounds: 3,
+      openReviewThreads: 0,
+      hasFrankPaths: false,
+      circuitOpen: false,
+    });
+    assert.equal(inconsistentPassFindings.action, 'await_human_gate');
+
+    const emptyBlock = computeFeedbackLoopStep({
+      feedback: {
+        ...SAMPLE_BLOCK_PACKET,
+        conclusion: 'block',
+        next_action: 'fix_findings',
+        blockers_count: 0,
+        findings: [],
+      },
+      expectedHeadSha: 'abcdef1234567890',
+      round: 1,
+      maxRounds: 3,
+      openReviewThreads: 0,
+      hasFrankPaths: false,
+      circuitOpen: false,
+    });
+    assert.equal(emptyBlock.action, 'await_human_gate');
+
+    const errorWithFix = computeFeedbackLoopStep({
+      feedback: {
+        ...SAMPLE_BLOCK_PACKET,
+        conclusion: 'error',
+        next_action: 'fix_findings',
+      },
+      expectedHeadSha: 'abcdef1234567890',
+      round: 1,
+      maxRounds: 3,
+      openReviewThreads: 0,
+      hasFrankPaths: false,
+      circuitOpen: false,
+    });
+    assert.equal(errorWithFix.action, 'await_human_gate');
 
     const breakerHalt = computeFeedbackLoopStep({
       feedback: SAMPLE_BLOCK_PACKET,

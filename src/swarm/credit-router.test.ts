@@ -124,7 +124,57 @@ describe('credit-router', () => {
     assert.equal(normalizeVendorFamily('google-ai-studio/gemini-2.5-pro'), 'google');
     assert.equal(normalizeVendorFamily('z-ai/glm-5'), 'zai');
     assert.equal(normalizeVendorFamily('gpt-5-mini'), 'openai');
-    assert.equal(normalizeVendorFamily('claude-sonnet-4'), 'anthropic');
+    assert.equal(normalizeVendorFamily('codex-mini-latest'), 'openai');
+    assert.equal(normalizeVendorFamily('us.anthropic.claude-sonnet-4'), 'anthropic');
+
+    // Bedrock and codex-mini model strings must be excluded under maker != checker
+    const wrappedPools: ProviderPool[] = [
+      {
+        id: 'bedrock-claude',
+        vendor: 'aws-bedrock',
+        modelId: 'us.anthropic.claude-sonnet-4',
+        tier: 'bulk-credit',
+        remainingUsd: 100,
+        expiresAtIso: '2026-12-20T00:00:00Z',
+        weeklyQuotaPct: null,
+        enabled: true,
+      },
+      {
+        id: 'codex-mini',
+        vendor: 'gateway-openai',
+        modelId: 'codex-mini-latest',
+        tier: 'bulk-credit',
+        remainingUsd: 100,
+        expiresAtIso: '2026-12-20T00:00:00Z',
+        weeklyQuotaPct: null,
+        enabled: true,
+      },
+      {
+        id: 'xai-grok',
+        vendor: 'xai',
+        modelId: 'x-ai/grok-4.7',
+        tier: 'payg',
+        remainingUsd: 9.37,
+        expiresAtIso: null,
+        weeklyQuotaPct: null,
+        enabled: true,
+      },
+    ];
+    const wrappedPicked = selectProviderForTask(
+      wrappedPools,
+      { taskKind: 'bulk-review', makerVendor: 'anthropic', excludeVendors: ['openai'], allowSubscriptionFallback: true },
+      NOW_MS,
+    );
+    assert.equal(wrappedPicked.ok, true);
+    if (wrappedPicked.ok) assert.equal(wrappedPicked.selected.id, 'xai-grok');
+
+    // bulk-review with no makerVendor and no excludeVendors must fail closed
+    const blindReview = selectProviderForTask(
+      SAMPLE_POOLS,
+      { taskKind: 'bulk-review', makerVendor: null, excludeVendors: [], allowSubscriptionFallback: true },
+      NOW_MS,
+    );
+    assert.equal(blindReview.ok, false);
   });
 
   it('rejects expired/timezone-less dates, unknown subscription quotas, and >=95% quota caps fail-closed', () => {
@@ -160,6 +210,16 @@ describe('credit-router', () => {
         enabled: true,
       },
       {
+        id: 'non-iso-tz-date',
+        vendor: 'openai',
+        modelId: 'openai/gpt-5',
+        tier: 'bulk-credit',
+        remainingUsd: 50,
+        expiresAtIso: 'Dec 28 2026 +01:00',
+        weeklyQuotaPct: null,
+        enabled: true,
+      },
+      {
         id: 'null-quota-sub',
         vendor: 'anthropic',
         modelId: 'claude-sonnet-4',
@@ -167,6 +227,16 @@ describe('credit-router', () => {
         remainingUsd: null,
         expiresAtIso: null,
         weeklyQuotaPct: null,
+        enabled: true,
+      },
+      {
+        id: 'out-of-range-quota-sub',
+        vendor: 'anthropic',
+        modelId: 'claude-sonnet-4',
+        tier: 'subscription',
+        remainingUsd: null,
+        expiresAtIso: null,
+        weeklyQuotaPct: 150,
         enabled: true,
       },
       {
@@ -187,7 +257,7 @@ describe('credit-router', () => {
       NOW_MS,
     );
     assert.equal(res.ok, false);
-    assert.equal(res.skippedReasons.length, 5);
+    assert.equal(res.skippedReasons.length, 7);
   });
 
   it('reserves Claude Max subscription for architecture-flagship while protecting it on mechanical tasks when quota >= 35%', () => {
@@ -205,5 +275,17 @@ describe('credit-router', () => {
       NOW_MS,
     );
     assert.equal(strictMech.ok, false);
+
+    // Equal-score tie-break is deterministic by code-unit order on pool id
+    const tied = selectProviderForTask(
+      [
+        { id: 'pool-b', vendor: 'xai', modelId: 'x-ai/grok-4.7', tier: 'payg', remainingUsd: 10, expiresAtIso: null, weeklyQuotaPct: null, enabled: true },
+        { id: 'pool-a', vendor: 'xai', modelId: 'x-ai/grok-4.7', tier: 'payg', remainingUsd: 10, expiresAtIso: null, weeklyQuotaPct: null, enabled: true },
+      ],
+      { taskKind: 'coding-mechanical', makerVendor: 'openai', excludeVendors: [], allowSubscriptionFallback: false },
+      NOW_MS,
+    );
+    assert.equal(tied.ok, true);
+    if (tied.ok) assert.equal(tied.selected.id, 'pool-a');
   });
 });

@@ -12,7 +12,7 @@ export const CREDIT_ROUTE_SCHEMA_VERSION = 'starlight.credit-route.v1' as const;
 const EXPIRY_PRIORITY_WINDOW_MS = 21 * 24 * 60 * 60 * 1000;
 const SUBSCRIPTION_PROTECT_PCT = 35;
 const SUBSCRIPTION_HARD_STOP_PCT = 95;
-const TZ_AWARE_ISO_RE = /(?:Z|[+-]\d{2}:\d{2})$/i;
+const STRICT_ISO_TZ_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export const providerPoolTierSchema = z.enum(['edge-decision', 'bulk-credit', 'subscription', 'payg']);
 export type ProviderPoolTier = z.infer<typeof providerPoolTierSchema>;
@@ -34,7 +34,7 @@ export const providerPoolSchema = z
     tier: providerPoolTierSchema,
     remainingUsd: z.number().nonnegative().nullable().default(null),
     expiresAtIso: z.string().min(1).nullable().default(null),
-    weeklyQuotaPct: z.number().min(0).max(100).nullable().default(null),
+    weeklyQuotaPct: z.number().nullable().default(null),
     enabled: z.boolean().default(true),
   })
   .strict();
@@ -68,7 +68,7 @@ const VENDOR_ALIASES: Record<string, string> = {
 };
 
 function vendorFromModelPrefix(tail: string): string | null {
-  if (/^(gpt-|o[134]-|o[134]$|chatgpt-)/.test(tail)) return 'openai';
+  if (/^(gpt-|o[134]-|o[134]$|chatgpt-|codex-)/.test(tail)) return 'openai';
   if (/^claude/.test(tail)) return 'anthropic';
   if (/^gemini/.test(tail)) return 'google';
   if (/^grok/.test(tail)) return 'xai';
@@ -82,7 +82,13 @@ export function normalizeVendorFamily(vendorOrModel: string): string {
   const parts = vendorOrModel.toLowerCase().trim().split('/').filter(Boolean);
   if (parts.length === 0) return '';
   if (parts.length === 1) {
-    return VENDOR_ALIASES[parts[0]] ?? vendorFromModelPrefix(parts[0]) ?? parts[0];
+    const direct = VENDOR_ALIASES[parts[0]] ?? vendorFromModelPrefix(parts[0]);
+    if (direct) return direct;
+    for (const tok of parts[0].split(/[.:]+/).filter(Boolean)) {
+      const m = VENDOR_ALIASES[tok] ?? vendorFromModelPrefix(tok);
+      if (m) return m;
+    }
+    return parts[0];
   }
   // Check any explicit vendor segment (ignoring routing wrappers like custom-*, vercel, openrouter, models)
   const tail = parts[parts.length - 1];
@@ -99,12 +105,11 @@ export function normalizeVendorFamily(vendorOrModel: string): string {
 function poolVendors(pool: ProviderPool): string[] {
   const v = normalizeVendorFamily(pool.vendor);
   const m = normalizeVendorFamily(pool.modelId);
-  const segs = pool.modelId
-    .toLowerCase()
-    .split('/')
-    .filter(Boolean)
-    .map((s) => VENDOR_ALIASES[s] ?? vendorFromModelPrefix(s) ?? s);
-  return [...new Set([v, m, ...segs].filter(Boolean))];
+  const lower = pool.modelId.toLowerCase();
+  const slashSegs = lower.split('/').filter(Boolean);
+  const allTokens = lower.split(/[/.:]+/).filter(Boolean);
+  const mapped = [...slashSegs, ...allTokens].map((s) => VENDOR_ALIASES[s] ?? vendorFromModelPrefix(s) ?? s);
+  return [...new Set([v, m, ...mapped].filter(Boolean))];
 }
 
 export type CreditRouteDecision =
@@ -138,6 +143,15 @@ export function selectProviderForTask(
     ].filter(Boolean),
   );
 
+  if (task.taskKind === 'bulk-review' && excluded.size === 0) {
+    return {
+      schema_version: CREDIT_ROUTE_SCHEMA_VERSION,
+      ok: false,
+      reason: 'bulk-review requires makerVendor or excludeVendors to enforce Maker != Checker independence',
+      skippedReasons: [],
+    };
+  }
+
   const skippedReasons: string[] = [];
   const eligible: ProviderPool[] = [];
 
@@ -154,7 +168,7 @@ export function selectProviderForTask(
     }
     if (pool.expiresAtIso !== null) {
       const exp = Date.parse(pool.expiresAtIso);
-      if (!TZ_AWARE_ISO_RE.test(pool.expiresAtIso) || !Number.isFinite(exp)) {
+      if (!STRICT_ISO_TZ_RE.test(pool.expiresAtIso) || !Number.isFinite(exp)) {
         skippedReasons.push(`${pool.id}: invalid or timezone-less expiresAtIso (${pool.expiresAtIso})`);
         continue;
       }
@@ -164,8 +178,8 @@ export function selectProviderForTask(
       }
     }
     if (pool.tier === 'subscription') {
-      if (pool.weeklyQuotaPct === null) {
-        skippedReasons.push(`${pool.id}: unknown subscription weeklyQuotaPct`);
+      if (pool.weeklyQuotaPct === null || !Number.isFinite(pool.weeklyQuotaPct) || pool.weeklyQuotaPct < 0 || pool.weeklyQuotaPct > 100) {
+        skippedReasons.push(`${pool.id}: invalid or out-of-range subscription weeklyQuotaPct (${pool.weeklyQuotaPct})`);
         continue;
       }
       const pct = pool.weeklyQuotaPct;
@@ -224,7 +238,8 @@ export function selectProviderForTask(
 
   const ranked = [...eligible].sort((a, b) => {
     const diff = scorePool(a) - scorePool(b);
-    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+    if (diff !== 0) return diff;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
   const selected = ranked[0];
   const primaryFamily = normalizeVendorFamily(selected.modelId) || normalizeVendorFamily(selected.vendor);
