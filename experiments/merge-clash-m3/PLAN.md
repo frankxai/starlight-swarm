@@ -1,6 +1,7 @@
 # m3 experiment plan
 
-Codex · 2026-12-26 · v1 · fixed before implementation, pending independent review  
+Codex · 2026-12-26 · v1 · fixed before implementation, pending independent review
+
 Source: assigned m3 brief and its m1/m2 observations. The historical corpus is unavailable here.
 
 ## Decision
