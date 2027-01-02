@@ -12,6 +12,7 @@ import {
   isOpencodeGoWindow,
   isSurplusWindow,
   normalizeModelFamily,
+  parseStrictIsoTimestamp,
   planCreditAwareDispatch,
   routeTopologyWorkload,
   selectSurplusHarness,
@@ -449,7 +450,7 @@ describe('multi-harness surplus-harvesting router', () => {
       usedPct: 20,
       hoursToReset: 10,
     };
-    assert.deepEqual(extractWindowFamilies(cursorClaude), ['anthropic', 'cursor']);
+    assert.deepEqual(extractWindowFamilies(cursorClaude), ['anthropic']);
     assert.equal(normalizeModelFamily('cursor/composer-1'), 'cursor');
 
     // 1. Missing maker identity on verify MUST fail closed
@@ -615,5 +616,302 @@ describe('combined credit-aware dispatch planner', () => {
     assert.equal(blockedPlan.ok, false);
     assert.equal(blockedPlan.escalation, 'human-gate');
     assert.equal(blockedPlan.topologyDecision.ok, false);
+  });
+});
+
+describe('cross-harness guardrail regressions (PR #70)', () => {
+  it('1. blocks wrapped opencode-go models across any provider/lane/wrapper segment on Data Class 1', () => {
+    const wrappedVariants: HarnessQuotaWindow[] = [
+      {
+        id: 'cursor-wrapped-go',
+        harness: 'cursor',
+        modelId: 'cursor/opencode-go/deepseek-v4.1-flash',
+        usedPct: 10,
+        hoursToReset: 6,
+      },
+      {
+        id: 'vercel-wrapped-go',
+        harness: 'cursor',
+        modelId: 'vercel/opencode-go/deepseek-v4.1-flash',
+        usedPct: 12,
+        hoursToReset: 8,
+      },
+      {
+        id: 'litellm-colon-go',
+        harness: 'cursor',
+        modelId: 'litellm:opencode-go/deepseek-v4.1-flash',
+        usedPct: 15,
+        hoursToReset: 10,
+      },
+    ];
+
+    for (const w of wrappedVariants) {
+      assert.equal(isOpencodeGoWindow(w), true, `Expected opencode-go detection for ${w.modelId}`);
+    }
+
+    const res = selectSurplusHarness(wrappedVariants, {
+      tier: 'build',
+      profile: 'coding',
+      dataClass: 1,
+    });
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.refusalCode, 'DATA_CLASS_ISOLATION');
+      assert.equal(res.escalation, 'human-gate');
+      assert.equal(res.skipped.length, 3);
+      assert.ok(res.skipped.every((s) => s.code === 'DATA_CLASS_1_OPENCODE_GO_BLOCKED'));
+    }
+  });
+
+  it('2. catches dot-delimited wrapped Anthropic models and rejects unknown maker or checker families on verify', () => {
+    // cursor/anthropic.claude-sonnet-4-6 MUST resolve to anthropic and be rejected for Anthropic maker
+    assert.equal(normalizeModelFamily('cursor/anthropic.claude-sonnet-4-6'), 'anthropic');
+    assert.deepEqual(
+      extractWindowFamilies({ harness: 'cursor', modelId: 'cursor/anthropic.claude-sonnet-4-6' }),
+      ['anthropic'],
+    );
+    assert.equal(normalizeModelFamily('unknown-maker-xyz'), '');
+    assert.equal(normalizeModelFamily('cursor/unknown-model'), '');
+
+    const cursorAnthropicOnly: HarnessQuotaWindow[] = [
+      {
+        id: 'cursor-dot-anthropic',
+        harness: 'cursor',
+        modelId: 'cursor/anthropic.claude-sonnet-4-6',
+        usedPct: 20,
+        hoursToReset: 10,
+      },
+    ];
+    const sameFamilyBlocked = selectSurplusHarness(cursorAnthropicOnly, {
+      tier: 'verify',
+      profile: 'coding',
+      dataClass: 1,
+      makerFamily: 'anthropic',
+    });
+    assert.equal(sameFamilyBlocked.ok, false);
+    if (!sameFamilyBlocked.ok) {
+      assert.equal(sameFamilyBlocked.refusalCode, 'NO_INDEPENDENT_CHECKER');
+      assert.equal(sameFamilyBlocked.escalation, 'human-gate');
+      assert.equal(sameFamilyBlocked.skipped[0].code, 'MAKER_CHECKER_CONFLICT');
+    }
+
+    // Unknown maker family/model MUST fail closed on verify (never allowed to pass Maker != Checker)
+    for (const badMaker of [
+      { makerFamily: 'unknown-vendor' },
+      { makerModel: 'cursor/mystery-model-v1' },
+      { makerHarness: 'cursor' },
+      { makerFamily: '   ' },
+    ]) {
+      const unknownMakerRes = selectSurplusHarness(createDefaultHarnessCatalog(), {
+        tier: 'verify',
+        profile: 'coding',
+        dataClass: 1,
+        ...badMaker,
+      });
+      assert.equal(unknownMakerRes.ok, false, `Expected fail-closed for ${JSON.stringify(badMaker)}`);
+      if (!unknownMakerRes.ok) {
+        assert.equal(unknownMakerRes.refusalCode, 'MISSING_MAKER_IDENTITY');
+        assert.equal(unknownMakerRes.escalation, 'human-gate');
+      }
+    }
+
+    // Candidate checker with unresolved underlying family MUST also be rejected fail-closed on verify
+    const unresolvedCheckerOnly: HarnessQuotaWindow[] = [
+      {
+        id: 'cursor-mystery',
+        harness: 'cursor',
+        modelId: 'cursor/proprietary-mystery-1',
+        usedPct: 10,
+        hoursToReset: 12,
+      },
+    ];
+    const unresolvedRes = selectSurplusHarness(unresolvedCheckerOnly, {
+      tier: 'verify',
+      profile: 'coding',
+      dataClass: 1,
+      makerFamily: 'anthropic',
+    });
+    assert.equal(unresolvedRes.ok, false);
+    if (!unresolvedRes.ok) {
+      assert.equal(unresolvedRes.refusalCode, 'NO_INDEPENDENT_CHECKER');
+      assert.equal(unresolvedRes.skipped[0].code, 'UNRESOLVED_CHECKER_FAMILY');
+    }
+  });
+
+  it('3. prevents policy overrides from weakening >=85% throttle or >70% / >36h surplus ceilings', () => {
+    const throttledHighWindow: HarnessQuotaWindow = {
+      id: 'claude-92pct-48h',
+      harness: 'claude',
+      modelId: 'claude-opus-4-6',
+      usedPct: 92,
+      hoursToReset: 48,
+    };
+    const loosePolicy = {
+      throttleThresholdPct: 95,
+      surplusMaxUsedPct: 95,
+      surplusMaxHoursToReset: 72,
+    };
+
+    // Must NOT classify as surplus and must NOT be selected despite loose overrides
+    assert.equal(isSurplusWindow(throttledHighWindow, loosePolicy), false);
+    const res = selectSurplusHarness(
+      [throttledHighWindow],
+      { tier: 'ambitious', profile: 'reasoning', dataClass: 1 },
+      loosePolicy,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.refusalCode, 'ALL_WINDOWS_THROTTLED');
+    }
+
+    // Also cannot classify a 72% used / 48h window as surplus via loose overrides
+    const nonSurplusWindow: HarnessQuotaWindow = {
+      id: 'codex-72pct-48h',
+      harness: 'codex',
+      modelId: 'openai/gpt-5.4',
+      usedPct: 72,
+      hoursToReset: 48,
+    };
+    assert.equal(isSurplusWindow(nonSurplusWindow, loosePolicy), false);
+    const routed = selectSurplusHarness(
+      [nonSurplusWindow],
+      { tier: 'ambitious', profile: 'coding', dataClass: 1 },
+      loosePolicy,
+    );
+    assert.equal(routed.ok, true);
+    if (routed.ok) {
+      assert.equal(routed.surplusHarvested, false);
+    }
+
+    // Tighter overrides (<=85%, <=70%, <=36h) remain honored
+    const tightWindow: HarnessQuotaWindow = {
+      id: 'codex-65pct-30h',
+      harness: 'codex',
+      modelId: 'openai/gpt-5.4',
+      usedPct: 65,
+      hoursToReset: 30,
+    };
+    assert.equal(isSurplusWindow(tightWindow, { surplusMaxUsedPct: 60, surplusMaxHoursToReset: 24 }), false);
+    assert.equal(isSurplusWindow(tightWindow, { surplusMaxUsedPct: 68, surplusMaxHoursToReset: 32 }), true);
+  });
+
+  it('4. enforces strict provider-plane-to-pool isolation so Cloudflare services cannot draw Supabase credits', () => {
+    // Attempt 1: mutate cf:workers-ai plane.provider -> 'supabase' while Cloudflare has $0 credits
+    const tamperedPlaneTopo = createDefaultStartupCreditTopology({
+      cloudflareCreditUsd: 0,
+      supabaseCreditUsd: 500,
+    });
+    tamperedPlaneTopo.planes['cf:workers-ai'].freeTier.usedUnits = 10_000;
+    (tamperedPlaneTopo.planes['cf:workers-ai'] as { provider: string }).provider = 'supabase';
+
+    const evalTamperedPlane = evaluateServiceSpend(
+      tamperedPlaneTopo,
+      { serviceId: 'cf:workers-ai', estimatedUnits: 1_000, estimatedCostUsd: 2 },
+      NOW_MS,
+    );
+    assert.equal(evalTamperedPlane.ok, false);
+    assert.equal(evalTamperedPlane.refusalCode, 'INVALID_INPUT');
+    assert.equal(evalTamperedPlane.escalation, 'human-gate');
+
+    // Attempt 2: swap creditPools.cloudflare with Supabase's credit pool object
+    const swappedPoolTopo = createDefaultStartupCreditTopology({
+      cloudflareCreditUsd: 0,
+      supabaseCreditUsd: 500,
+    });
+    swappedPoolTopo.planes['cf:workers-ai'].freeTier.usedUnits = 10_000;
+    (swappedPoolTopo.creditPools as Record<string, unknown>).cloudflare = swappedPoolTopo.creditPools.supabase;
+
+    const evalSwappedPool = evaluateServiceSpend(
+      swappedPoolTopo,
+      { serviceId: 'cf:workers-ai', estimatedUnits: 1_000, estimatedCostUsd: 2 },
+      NOW_MS,
+    );
+    assert.equal(evalSwappedPool.ok, false);
+    assert.equal(evalSwappedPool.refusalCode, 'INVALID_INPUT');
+    assert.equal(evalSwappedPool.escalation, 'human-gate');
+
+    // Attempt 3: mismatch plane slot key vs plane.id / plane.service
+    const mismatchedIdTopo = createDefaultStartupCreditTopology({
+      cloudflareCreditUsd: 500,
+      supabaseCreditUsd: 500,
+    });
+    (mismatchedIdTopo.planes['cf:workers-ai'] as { id: string; service: string }).id = 'sb:postgres';
+    (mismatchedIdTopo.planes['cf:workers-ai'] as { id: string; service: string }).service = 'postgres';
+    const evalMismatchedId = evaluateServiceSpend(
+      mismatchedIdTopo,
+      { serviceId: 'cf:workers-ai', estimatedUnits: 100, estimatedCostUsd: 0 },
+      NOW_MS,
+    );
+    assert.equal(evalMismatchedId.ok, false);
+    assert.equal(evalMismatchedId.refusalCode, 'INVALID_INPUT');
+  });
+
+  it('5. rejects impossible calendar rollover dates like February 30 fail-closed', () => {
+    for (const impossibleDate of [
+      '2027-02-30T00:00:00Z',
+      '2027-02-29T12:00:00Z', // 2027 is not a leap year
+      '2027-04-31T23:59:59Z',
+      '2027-13-01T00:00:00Z',
+      '2027-06-15T25:00:00Z',
+    ]) {
+      assert.equal(parseStrictIsoTimestamp(impossibleDate), null, `Expected null for ${impossibleDate}`);
+
+      const topo = createDefaultStartupCreditTopology({
+        cloudflareCreditUsd: 500,
+        cloudflareExpiresAtIso: impossibleDate,
+      });
+      topo.planes['cf:d1'].freeTier.usedUnits = 5_000_000;
+      const res = evaluateServiceSpend(
+        topo,
+        { serviceId: 'cf:d1', estimatedUnits: 10_000, estimatedCostUsd: 1 },
+        NOW_MS,
+      );
+      assert.equal(res.ok, false);
+      assert.equal(res.refusalCode, 'CREDIT_POOL_EXPIRED');
+      assert.equal(res.escalation, 'human-gate');
+    }
+
+    // Valid leap-year date (2028-02-29) and offset timestamp remain accepted
+    assert.notEqual(parseStrictIsoTimestamp('2028-02-29T23:59:59Z'), null);
+    assert.notEqual(parseStrictIsoTimestamp('2027-06-30T12:00:00+02:00'), null);
+  });
+
+  it('6. selects free-tier plane first even when caller supplies a positive fallback cost estimate', () => {
+    // cf:vectorize has exhausted free-tier (must spend $2 from expiring CF credits),
+    // while sb:pgvector-hnsw still has full free-tier headroom (50,000 queries).
+    const topo = createDefaultStartupCreditTopology({
+      cloudflareCreditUsd: 500,
+      supabaseCreditUsd: 300,
+      cloudflareExpiresAtIso: '2027-01-10T00:00:00Z', // expiring soon!
+      supabaseExpiresAtIso: '2027-12-31T00:00:00Z',
+    });
+    topo.planes['cf:vectorize'].freeTier.usedUnits = 30_000_000; // CF free-tier exhausted
+
+    // Positive fallback estimatedCostUsd=2 MUST NOT prevent sb:pgvector-hnsw from routing on $0 free tier
+    const placement = routeTopologyWorkload(
+      topo,
+      {
+        workload: 'vector-search',
+        estimatedUnits: 1_000,
+        estimatedCostUsd: 2,
+        preferredProvider: 'cloudflare', // even with CF preferred, $0 free tier must beat paid credits
+      },
+      NOW_MS,
+    );
+    assert.equal(placement.ok, true);
+    assert.equal(placement.selectedServiceId, 'sb:pgvector-hnsw');
+    assert.equal(placement.selectedProvider, 'supabase');
+    assert.equal(placement.fundingSource, 'free-tier');
+
+    // Direct service evaluation also honors free-tier headroom at $0 micro-USD when units fit
+    const directFree = evaluateServiceSpend(
+      topo,
+      { serviceId: 'sb:pgvector-hnsw', estimatedUnits: 1_000, estimatedCostUsd: 2 },
+      NOW_MS,
+    );
+    assert.equal(directFree.ok, true);
+    assert.equal(directFree.fundingSource, 'free-tier');
+    assert.equal(directFree.estimatedCostMicroUsd, 0);
+    assert.equal(directFree.remainingFreeTierUnits, 49_000);
   });
 });

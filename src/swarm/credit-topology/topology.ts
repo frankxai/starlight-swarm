@@ -260,12 +260,74 @@ export const ALL_TOPOLOGY_WORKLOADS: readonly TopologyWorkloadKind[] = Object.fr
   'object-storage',
 ]);
 
+export const CANONICAL_PLANE_BINDINGS: Readonly<
+  Record<ServicePlaneId, { readonly provider: CloudProvider; readonly service: TopologyServiceKind }>
+> = Object.freeze({
+  'cf:workers-ai': Object.freeze({ provider: 'cloudflare' as const, service: 'workers-ai' as const }),
+  'cf:workflows': Object.freeze({ provider: 'cloudflare' as const, service: 'workflows' as const }),
+  'cf:durable-objects': Object.freeze({ provider: 'cloudflare' as const, service: 'durable-objects' as const }),
+  'cf:d1': Object.freeze({ provider: 'cloudflare' as const, service: 'd1' as const }),
+  'cf:vectorize': Object.freeze({ provider: 'cloudflare' as const, service: 'vectorize' as const }),
+  'cf:kv': Object.freeze({ provider: 'cloudflare' as const, service: 'kv' as const }),
+  'cf:browser-rendering': Object.freeze({ provider: 'cloudflare' as const, service: 'browser-rendering' as const }),
+  'sb:postgres': Object.freeze({ provider: 'supabase' as const, service: 'postgres' as const }),
+  'sb:pgvector-hnsw': Object.freeze({ provider: 'supabase' as const, service: 'pgvector-hnsw' as const }),
+  'sb:rls': Object.freeze({ provider: 'supabase' as const, service: 'rls' as const }),
+  'sb:edge-functions': Object.freeze({ provider: 'supabase' as const, service: 'edge-functions' as const }),
+  'sb:storage': Object.freeze({ provider: 'supabase' as const, service: 'storage' as const }),
+});
+
 const SERVICE_ID_SET = new Set<string>(ALL_SERVICE_PLANE_IDS);
 const WORKLOAD_SET = new Set<string>(ALL_TOPOLOGY_WORKLOADS);
-const STRICT_ISO_TZ_RE =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const STRICT_ISO_TZ_CAPTURE_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3})\d*)?(Z|([+-])(\d{2}):(\d{2}))$/;
 const EXPIRY_PRIORITY_WINDOW_MS = 21 * 24 * 60 * 60 * 1000;
 const MICRO_USD_SCALE = 1_000_000;
+
+/**
+ * Strictly parse an ISO-8601 timestamp with explicit timezone (`Z` or `±HH:MM`) and
+ * reject impossible calendar rollover dates (e.g. `2027-02-30T00:00:00Z`, `2027-04-31T00:00:00Z`).
+ */
+export function parseStrictIsoTimestamp(iso: string): number | null {
+  if (typeof iso !== 'string') return null;
+  const m = STRICT_ISO_TZ_CAPTURE_RE.exec(iso);
+  if (!m) return null;
+
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = Number(m[6]);
+  const ms = m[7] ? Number(m[7].padEnd(3, '0')) : 0;
+
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) return null;
+
+  const checkDate = new Date(Date.UTC(year, month - 1, day, hour, minute, second, ms));
+  if (
+    checkDate.getUTCFullYear() !== year ||
+    checkDate.getUTCMonth() !== month - 1 ||
+    checkDate.getUTCDate() !== day ||
+    checkDate.getUTCHours() !== hour ||
+    checkDate.getUTCMinutes() !== minute ||
+    checkDate.getUTCSeconds() !== second
+  ) {
+    return null;
+  }
+
+  let offsetMs = 0;
+  if (m[8] !== 'Z') {
+    const sign = m[9] === '+' ? 1 : -1;
+    const tzHours = Number(m[10]);
+    const tzMinutes = Number(m[11]);
+    if (tzHours > 23 || tzMinutes > 59) return null;
+    offsetMs = sign * (tzHours * 60 + tzMinutes) * 60 * 1000;
+  }
+
+  const utcMs = checkDate.getTime() - offsetMs;
+  return Number.isFinite(utcMs) ? utcMs : null;
+}
 
 export function toMicroUsd(usd: number): number {
   return Math.round(usd * MICRO_USD_SCALE);
@@ -288,11 +350,19 @@ function isValidRatio(v: unknown): v is number {
 }
 
 function validatePool(
+  expectedProvider: CloudProvider,
   pool: StartupCreditPool | undefined,
   nowMs: number,
 ): { ok: true; remainingMicroUsd: number; hardStopMicroUsd: number; softWarnRatio: number; hardStopRatio: number; expiresMs: number } | { ok: false; code: TopologyRefusalCode; reason: string } {
   if (!pool || typeof pool !== 'object') {
-    return { ok: false, code: 'INVALID_INPUT', reason: 'Missing provider startup-credit pool configuration.' };
+    return { ok: false, code: 'INVALID_INPUT', reason: `Missing ${expectedProvider} startup-credit pool configuration.` };
+  }
+  if (pool.provider !== expectedProvider) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      reason: `Credit pool ${String(pool.id)} declares provider=${String(pool.provider)}, expected ${expectedProvider} (cross-provider credit drawing prohibited).`,
+    };
   }
   if (!pool.enabled) {
     return { ok: false, code: 'CREDIT_POOL_EXHAUSTED', reason: `Credit pool ${pool.id} is disabled.` };
@@ -309,15 +379,15 @@ function validatePool(
   }
   let expiresMs = Number.POSITIVE_INFINITY;
   if (pool.expiresAtIso !== null) {
-    if (typeof pool.expiresAtIso !== 'string' || !STRICT_ISO_TZ_RE.test(pool.expiresAtIso)) {
+    const parsed = parseStrictIsoTimestamp(pool.expiresAtIso);
+    if (parsed === null) {
       return {
         ok: false,
         code: 'CREDIT_POOL_EXPIRED',
-        reason: `Credit pool ${pool.id} has invalid or timezone-less expiresAtIso (${String(pool.expiresAtIso)}).`,
+        reason: `Credit pool ${pool.id} has invalid, impossible-date, or timezone-less expiresAtIso (${String(pool.expiresAtIso)}).`,
       };
     }
-    const parsed = Date.parse(pool.expiresAtIso);
-    if (!Number.isFinite(parsed) || parsed <= nowMs) {
+    if (parsed <= nowMs) {
       return {
         ok: false,
         code: 'CREDIT_POOL_EXPIRED',
@@ -342,32 +412,42 @@ function validatePool(
   };
 }
 
-function validateServicePlane(plane: ServicePlaneSpec | undefined): string[] {
-  if (!plane || typeof plane !== 'object') return ['Service plane specification is missing.'];
+function validateServicePlane(expectedId: ServicePlaneId, plane: ServicePlaneSpec | undefined): string[] {
+  if (!plane || typeof plane !== 'object') return [`Service plane specification for ${expectedId} is missing.`];
+  const binding = CANONICAL_PLANE_BINDINGS[expectedId];
   const errors: string[] = [];
-  if (!SERVICE_ID_SET.has(plane.id)) errors.push(`Unknown service plane id: ${String(plane.id)}.`);
-  if (plane.provider !== 'cloudflare' && plane.provider !== 'supabase') {
-    errors.push(`Invalid provider on ${plane.id}: ${String(plane.provider)}.`);
+  if (!SERVICE_ID_SET.has(plane.id) || plane.id !== expectedId) {
+    errors.push(`Service plane key/id mismatch: slot=${expectedId}, plane.id=${String(plane.id)}.`);
+  }
+  if (plane.provider !== binding.provider) {
+    errors.push(
+      `Service plane ${expectedId} declares provider=${String(plane.provider)}, expected ${binding.provider} (provider isolation invariant).`,
+    );
+  }
+  if (plane.service !== binding.service) {
+    errors.push(
+      `Service plane ${expectedId} declares service=${String(plane.service)}, expected ${binding.service}.`,
+    );
   }
   if (!plane.freeTier || typeof plane.freeTier !== 'object') {
-    errors.push(`Missing freeTier specification on ${plane.id}.`);
+    errors.push(`Missing freeTier specification on ${expectedId}.`);
   } else {
     if (!isFiniteNonNegative(plane.freeTier.includedUnits)) {
-      errors.push(`Invalid freeTier.includedUnits on ${plane.id}.`);
+      errors.push(`Invalid freeTier.includedUnits on ${expectedId}.`);
     }
     if (!isFiniteNonNegative(plane.freeTier.usedUnits)) {
-      errors.push(`Invalid freeTier.usedUnits on ${plane.id}.`);
+      errors.push(`Invalid freeTier.usedUnits on ${expectedId}.`);
     }
   }
   if (!isSafeNonNegativeUsd(plane.budgetCeilingUsd)) {
-    errors.push(`Invalid budgetCeilingUsd on ${plane.id}.`);
+    errors.push(`Invalid budgetCeilingUsd on ${expectedId}.`);
   }
   if (!isSafeNonNegativeUsd(plane.spentUsd)) {
-    errors.push(`Invalid spentUsd on ${plane.id}.`);
+    errors.push(`Invalid spentUsd on ${expectedId}.`);
   }
   if (!isValidRatio(plane.softWarnRatio) || !isValidRatio(plane.hardStopRatio) || plane.softWarnRatio > plane.hardStopRatio) {
     errors.push(
-      `Invalid softWarnRatio/hardStopRatio on ${plane.id} (${String(plane.softWarnRatio)}/${String(plane.hardStopRatio)}).`,
+      `Invalid softWarnRatio/hardStopRatio on ${expectedId} (${String(plane.softWarnRatio)}/${String(plane.hardStopRatio)}).`,
     );
   }
   return errors;
@@ -650,10 +730,11 @@ export function evaluateServiceSpend(
     );
   }
 
+  const expectedProvider = CANONICAL_PLANE_BINDINGS[request.serviceId].provider;
   const plane = topology.planes[request.serviceId];
-  const planeErrors = validateServicePlane(plane);
+  const planeErrors = validateServicePlane(request.serviceId, plane);
   if (planeErrors.length > 0) {
-    return failInvalid('INVALID_INPUT', planeErrors, request.serviceId, plane?.provider ?? null);
+    return failInvalid('INVALID_INPUT', planeErrors, request.serviceId, expectedProvider);
   }
 
   if (plane.allowPaidOverage === true) {
@@ -663,12 +744,12 @@ export function evaluateServiceSpend(
         `Service ${plane.id} declared allowPaidOverage=true; unguarded out-of-pocket spend is prohibited (Doctrine 0 fail-closed).`,
       ],
       plane.id,
-      plane.provider,
+      expectedProvider,
     );
   }
 
   if (!plane.enabled) {
-    return failInvalid('SERVICE_DISABLED', [`Service plane ${plane.id} is disabled.`], plane.id, plane.provider);
+    return failInvalid('SERVICE_DISABLED', [`Service plane ${plane.id} is disabled.`], plane.id, expectedProvider);
   }
 
   const remainingFreeTierUnits = Math.max(0, plane.freeTier.includedUnits - plane.freeTier.usedUnits);
@@ -676,20 +757,29 @@ export function evaluateServiceSpend(
   const serviceSpentMicro = toMicroUsd(plane.spentUsd);
   const remainingServiceMicro = Math.max(0, serviceCeilingMicro - serviceSpentMicro);
 
-  const pool = topology.creditPools[plane.provider];
-  const poolCheck = validatePool(pool, nowMs);
+  const pool = topology.creditPools[expectedProvider];
+  const poolCheck = validatePool(expectedProvider, pool, nowMs);
   const remainingPoolMicro = poolCheck.ok ? poolCheck.remainingMicroUsd : 0;
-  const poolAllocatedMicro = pool && isFiniteNonNegative(pool.allocatedUsd) ? toMicroUsd(pool.allocatedUsd) : 0;
-  const poolSpentMicro = pool && isFiniteNonNegative(pool.spentUsd) ? toMicroUsd(pool.spentUsd) : 0;
+  const poolAllocatedMicro =
+    pool && pool.provider === expectedProvider && isSafeNonNegativeUsd(pool.allocatedUsd)
+      ? toMicroUsd(pool.allocatedUsd)
+      : 0;
+  const poolSpentMicro =
+    pool && pool.provider === expectedProvider && isSafeNonNegativeUsd(pool.spentUsd)
+      ? toMicroUsd(pool.spentUsd)
+      : 0;
 
   const currentServiceUtil =
     serviceCeilingMicro > 0 ? serviceSpentMicro / serviceCeilingMicro : serviceSpentMicro > 0 ? 1 : 0;
   const currentPoolUtil =
     poolAllocatedMicro > 0 ? poolSpentMicro / poolAllocatedMicro : poolSpentMicro > 0 ? 1 : 0;
 
-  // Tier 1: Free-tier coverage (zero startup-credit or cash spend)
+  // Tier 1: Free-tier coverage (zero startup-credit or cash spend).
+  // When requested units fit inside available free-tier headroom, the free-tier route
+  // is selected at $0 regardless of whether the post-free fallback cost estimate is > 0.
   const coveredByFreeTier =
-    request.estimatedUnits <= remainingFreeTierUnits && request.estimatedCostUsd === 0;
+    (request.estimatedUnits === 0 && request.estimatedCostUsd === 0) ||
+    (request.estimatedUnits > 0 && request.estimatedUnits <= remainingFreeTierUnits);
   if (coveredByFreeTier) {
     const projectedFreeUnits = plane.freeTier.usedUnits + request.estimatedUnits;
     const freeTierRatio =
@@ -939,7 +1029,7 @@ export function routeTopologyWorkload(
   // If RLS tenant isolation is required, verify sb:rls plane is enabled and structurally valid.
   if (requiresRls) {
     const rlsPlane = topology.planes['sb:rls'];
-    const rlsErrors = validateServicePlane(rlsPlane);
+    const rlsErrors = validateServicePlane('sb:rls', rlsPlane);
     if (rlsErrors.length > 0 || !rlsPlane.enabled) {
       return fail(
         'RLS_PLANE_UNAVAILABLE',
@@ -949,17 +1039,19 @@ export function routeTopologyWorkload(
     }
   }
 
-  const candidates = ALL_SERVICE_PLANE_IDS.map((id) => topology.planes[id]).filter((plane): plane is ServicePlaneSpec => {
+  const candidateIds = ALL_SERVICE_PLANE_IDS.filter((id) => {
+    const binding = CANONICAL_PLANE_BINDINGS[id];
+    const plane = topology.planes[id];
     if (!plane || !Array.isArray(plane.supportedWorkloads)) return false;
     if (!plane.supportedWorkloads.includes(request.workload)) return false;
-    if (requiresRls && plane.provider !== 'supabase') return false;
-    if (!allowCrossProviderFallback && request.preferredProvider && plane.provider !== request.preferredProvider) {
+    if (requiresRls && binding.provider !== 'supabase') return false;
+    if (!allowCrossProviderFallback && request.preferredProvider && binding.provider !== request.preferredProvider) {
       return false;
     }
     return true;
   });
 
-  if (candidates.length === 0) {
+  if (candidateIds.length === 0) {
     return fail(
       'NO_ELIGIBLE_PLANE',
       `No resource plane supports workload ${request.workload} under current provider/RLS constraints.`,
@@ -968,13 +1060,14 @@ export function routeTopologyWorkload(
   }
 
   const rejectedCandidates: RejectedPlaneCandidate[] = [];
-  const accepted: Array<{ plane: ServicePlaneSpec; evalResult: ServiceSpendEvaluation; expiresMs: number }> = [];
+  const accepted: Array<{ serviceId: ServicePlaneId; provider: CloudProvider; evalResult: ServiceSpendEvaluation; expiresMs: number }> = [];
 
-  for (const plane of candidates) {
+  for (const serviceId of candidateIds) {
+    const binding = CANONICAL_PLANE_BINDINGS[serviceId];
     const evalResult = evaluateServiceSpend(
       topology,
       {
-        serviceId: plane.id,
+        serviceId,
         estimatedUnits: request.estimatedUnits,
         estimatedCostUsd: request.estimatedCostUsd,
       },
@@ -983,20 +1076,18 @@ export function routeTopologyWorkload(
 
     if (!evalResult.ok) {
       rejectedCandidates.push({
-        serviceId: plane.id,
-        provider: plane.provider,
+        serviceId,
+        provider: binding.provider,
         refusalCode: evalResult.refusalCode ?? 'NO_ELIGIBLE_PLANE',
         reasons: evalResult.reasons,
       });
       continue;
     }
 
-    const pool = topology.creditPools[plane.provider];
-    const expiresMs =
-      pool?.expiresAtIso && STRICT_ISO_TZ_RE.test(pool.expiresAtIso)
-        ? Date.parse(pool.expiresAtIso)
-        : Number.POSITIVE_INFINITY;
-    accepted.push({ plane, evalResult, expiresMs });
+    const pool = topology.creditPools[binding.provider];
+    const parsedExpiry = pool?.expiresAtIso ? parseStrictIsoTimestamp(pool.expiresAtIso) : null;
+    const expiresMs = parsedExpiry !== null ? parsedExpiry : Number.POSITIVE_INFINITY;
+    accepted.push({ serviceId, provider: binding.provider, evalResult, expiresMs });
   }
 
   if (accepted.length === 0) {
@@ -1009,8 +1100,8 @@ export function routeTopologyWorkload(
     );
   }
 
-  const scoreCandidate = (entry: { plane: ServicePlaneSpec; evalResult: ServiceSpendEvaluation; expiresMs: number }): number => {
-    const { plane, evalResult, expiresMs } = entry;
+  const scoreCandidate = (entry: { serviceId: ServicePlaneId; provider: CloudProvider; evalResult: ServiceSpendEvaluation; expiresMs: number }): number => {
+    const { provider, evalResult, expiresMs } = entry;
     let score = 0;
 
     // 1. Free-tier ($0 spend) strictly beats startup-credit spend
@@ -1028,7 +1119,7 @@ export function routeTopologyWorkload(
     }
 
     // 4. Honor caller's preferredProvider when funding tier & health tie
-    if (request.preferredProvider && plane.provider === request.preferredProvider) {
+    if (request.preferredProvider && provider === request.preferredProvider) {
       score -= 8;
     }
 
@@ -1040,7 +1131,7 @@ export function routeTopologyWorkload(
   accepted.sort((a, b) => {
     const diff = scoreCandidate(a) - scoreCandidate(b);
     if (diff !== 0) return diff;
-    return a.plane.id < b.plane.id ? -1 : a.plane.id > b.plane.id ? 1 : 0;
+    return a.serviceId < b.serviceId ? -1 : a.serviceId > b.serviceId ? 1 : 0;
   });
 
   const winner = accepted[0];
@@ -1048,13 +1139,13 @@ export function routeTopologyWorkload(
     schema_version: CLOUDFLARE_SUPABASE_TOPOLOGY_SCHEMA_VERSION,
     ok: true,
     workload: request.workload,
-    selectedServiceId: winner.plane.id,
-    selectedProvider: winner.plane.provider,
+    selectedServiceId: winner.serviceId,
+    selectedProvider: winner.provider,
     fundingSource: winner.evalResult.fundingSource,
     status: winner.evalResult.status,
     escalation: 'autonomous',
     warnings: winner.evalResult.warnings,
-    rationale: `Routed ${request.workload} to ${winner.plane.id} via ${winner.evalResult.fundingSource} (${winner.evalResult.status}).`,
+    rationale: `Routed ${request.workload} to ${winner.serviceId} via ${winner.evalResult.fundingSource} (${winner.evalResult.status}).`,
     rejectedCandidates,
   };
 }
@@ -1073,9 +1164,10 @@ export function summarizeTopologyBudget(
 
   for (const provider of ['cloudflare', 'supabase'] as const) {
     const pool = topology.creditPools[provider];
-    const check = validatePool(pool, nowMs);
-    const allocatedMicro = pool && isFiniteNonNegative(pool.allocatedUsd) ? toMicroUsd(pool.allocatedUsd) : 0;
-    const spentMicro = pool && isFiniteNonNegative(pool.spentUsd) ? toMicroUsd(pool.spentUsd) : 0;
+    const check = validatePool(provider, pool, nowMs);
+    const providerMatches = pool?.provider === provider;
+    const allocatedMicro = providerMatches && isSafeNonNegativeUsd(pool.allocatedUsd) ? toMicroUsd(pool.allocatedUsd) : 0;
+    const spentMicro = providerMatches && isSafeNonNegativeUsd(pool.spentUsd) ? toMicroUsd(pool.spentUsd) : 0;
     const remainingMicro = Math.max(0, allocatedMicro - spentMicro);
     const util = allocatedMicro > 0 ? spentMicro / allocatedMicro : spentMicro > 0 ? 1 : 0;
 
@@ -1102,11 +1194,11 @@ export function summarizeTopologyBudget(
     pools[provider] = {
       id: pool?.id ?? `${provider}-startup-credits`,
       provider,
-      enabled: Boolean(pool?.enabled),
+      enabled: Boolean(pool?.enabled) && providerMatches,
       expired,
       allocatedUsd: fromMicroUsd(allocatedMicro),
       spentUsd: fromMicroUsd(spentMicro),
-      remainingUsd: expired || !pool?.enabled ? 0 : fromMicroUsd(remainingMicro),
+      remainingUsd: expired || !pool?.enabled || !providerMatches ? 0 : fromMicroUsd(remainingMicro),
       utilization: util,
       status,
     };
@@ -1114,10 +1206,11 @@ export function summarizeTopologyBudget(
 
   const planes = {} as Record<ServicePlaneId, ServiceBudgetSnapshot>;
   for (const serviceId of ALL_SERVICE_PLANE_IDS) {
+    const binding = CANONICAL_PLANE_BINDINGS[serviceId];
     const plane = topology.planes[serviceId];
-    const errs = validateServicePlane(plane);
-    const ceilingMicro = plane && isFiniteNonNegative(plane.budgetCeilingUsd) ? toMicroUsd(plane.budgetCeilingUsd) : 0;
-    const spentMicro = plane && isFiniteNonNegative(plane.spentUsd) ? toMicroUsd(plane.spentUsd) : 0;
+    const errs = validateServicePlane(serviceId, plane);
+    const ceilingMicro = plane && isSafeNonNegativeUsd(plane.budgetCeilingUsd) ? toMicroUsd(plane.budgetCeilingUsd) : 0;
+    const spentMicro = plane && isSafeNonNegativeUsd(plane.spentUsd) ? toMicroUsd(plane.spentUsd) : 0;
     const remainingMicro = Math.max(0, ceilingMicro - spentMicro);
     const budgetUtil = ceilingMicro > 0 ? spentMicro / ceilingMicro : spentMicro > 0 ? 1 : 0;
     const freeInc = plane?.freeTier && isFiniteNonNegative(plane.freeTier.includedUnits) ? plane.freeTier.includedUnits : 0;
@@ -1135,9 +1228,9 @@ export function summarizeTopologyBudget(
 
     planes[serviceId] = {
       serviceId,
-      provider: plane?.provider ?? (serviceId.startsWith('cf:') ? 'cloudflare' : 'supabase'),
-      service: plane?.service ?? (serviceId.slice(3) as TopologyServiceKind),
-      enabled: Boolean(plane?.enabled),
+      provider: binding.provider,
+      service: binding.service,
+      enabled: Boolean(plane?.enabled) && errs.length === 0,
       freeTierRemainingUnits: Math.max(0, freeInc - freeUsed),
       freeTierUtilization: freeUtil,
       budgetCeilingUsd: fromMicroUsd(ceilingMicro),

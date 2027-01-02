@@ -23,6 +23,11 @@ export const DEFAULT_THROTTLE_THRESHOLD_PCT = 85;
 export const DEFAULT_SURPLUS_MAX_HOURS_TO_RESET = 36;
 export const DEFAULT_SURPLUS_MAX_USED_PCT = 70;
 
+/** Non-weakenable hard guardrail ceilings (policy overrides may tighten, never loosen). */
+export const MAX_THROTTLE_THRESHOLD_PCT = DEFAULT_THROTTLE_THRESHOLD_PCT;
+export const MAX_SURPLUS_MAX_HOURS_TO_RESET = DEFAULT_SURPLUS_MAX_HOURS_TO_RESET;
+export const MAX_SURPLUS_MAX_USED_PCT = DEFAULT_SURPLUS_MAX_USED_PCT;
+
 export type TaskTier = 'mechanical' | 'build' | 'ambitious' | 'judgment' | 'verify';
 export type TaskProfile = 'coding' | 'reasoning' | 'design';
 export type DataClass = 1 | 2 | 3;
@@ -91,6 +96,7 @@ export type SurplusSkipCode =
   | 'DATA_CLASS_1_OPENCODE_GO_BLOCKED'
   | 'DATA_CLASS_ISOLATION'
   | 'MAKER_CHECKER_CONFLICT'
+  | 'UNRESOLVED_CHECKER_FAMILY'
   | 'EXCLUDED_FAMILY'
   | 'UNSUPPORTED_TIER'
   | 'QUOTA_THROTTLED';
@@ -198,7 +204,6 @@ const FAMILY_ALIASES: Readonly<Record<string, string>> = {
   grok: 'xai',
   cloudflare: 'cloudflare',
   clef: 'cloudflare',
-  cursor: 'cursor',
   composer: 'cursor',
 };
 
@@ -230,10 +235,15 @@ function matchCanonicalToken(token: string): string | null {
 }
 
 /**
- * Normalize a model ID, vendor name, or harness name into its canonical model family.
+ * Normalize a model ID, vendor name, or harness name into its canonical underlying
+ * model family. Returns `''` when no known underlying model family can be resolved
+ * (fail-closed: wrapper-only or unknown identifiers never masquerade as resolved families).
+ *
  * Examples:
  *   - `claude-fable-4-7` -> `anthropic`
  *   - `cursor/claude-sonnet-4-6` -> `anthropic`
+ *   - `cursor/anthropic.claude-sonnet-4-6` -> `anthropic`
+ *   - `cursor/composer-1` -> `cursor`
  *   - `vercel/openai/gpt-5.4` -> `openai`
  *   - `codex` -> `openai`
  *   - `antigravity` / `gemini-4-neon` -> `google`
@@ -241,36 +251,36 @@ function matchCanonicalToken(token: string): string | null {
  *   - `vercel/moonshotai/kimi-k3.1-pro` -> `moonshotai`
  *   - `vercel/zai/glm-5.3` -> `zai`
  *   - `opencode-go/deepseek-v4.1-flash` -> `deepseek`
+ *   - `cursor/unknown-model` / `mystery-maker` -> `''`
  */
 export function normalizeModelFamily(identifier: string): string {
   if (typeof identifier !== 'string') return '';
   const trimmed = identifier.toLowerCase().trim();
   if (!trimmed) return '';
 
-  const slashParts = trimmed.split('/').filter(Boolean);
-  const subTokens = trimmed.split(/[/.:]+/).filter(Boolean);
-
-  // First pass: prefer explicit underlying model tokens (right-to-left) so wrappers like
-  // `cursor/claude-sonnet-4-6` or `vercel/openai/gpt-5.4` resolve to the true model family.
-  for (let i = slashParts.length - 1; i >= 0; i--) {
-    const matched = matchCanonicalToken(slashParts[i]);
-    if (matched) return matched;
-  }
+  // Inspect dot/colon/slash/whitespace-delimited sub-tokens right-to-left first so
+  // nested wrappers like `cursor/anthropic.claude-sonnet-4-6` or
+  // `aws-bedrock/us.anthropic.claude-opus-4-6` always resolve to the underlying family.
+  const subTokens = trimmed.split(/[/.:\s]+/).filter(Boolean);
   for (let i = subTokens.length - 1; i >= 0; i--) {
     const matched = matchCanonicalToken(subTokens[i]);
     if (matched) return matched;
   }
 
-  // Second pass: non-gateway fallback token (e.g. `cursor` when no underlying model family matches)
+  const slashParts = trimmed.split(/[/\s]+/).filter(Boolean);
   for (let i = slashParts.length - 1; i >= 0; i--) {
-    if (!GENERIC_GATEWAY_TOKENS.has(slashParts[i])) return slashParts[i];
+    const matched = matchCanonicalToken(slashParts[i]);
+    if (matched) return matched;
   }
-  return slashParts[0] ?? '';
+
+  return '';
 }
 
 /**
- * Extract all canonical model families represented by a quota window so gateway or IDE
- * wrappers (`cursor/claude-sonnet-4-6`, `vercel/openai/gpt-5`) cannot bypass Maker != Checker.
+ * Extract all canonical underlying model families represented by a quota window so
+ * gateway or IDE wrappers (`cursor/claude-sonnet-4-6`, `cursor/anthropic.claude-sonnet-4-6`,
+ * `vercel/openai/gpt-5`) cannot bypass Maker != Checker.
+ * Returns `[]` when no underlying model family can be resolved.
  */
 export function extractWindowFamilies(window: Pick<HarnessQuotaWindow, 'modelId' | 'harness' | 'family'>): string[] {
   const found = new Set<string>();
@@ -282,42 +292,76 @@ export function extractWindowFamilies(window: Pick<HarnessQuotaWindow, 'modelId'
     if (fromExplicit) found.add(fromExplicit);
   }
 
-  // Also check harness when it implies a direct model family (claude -> anthropic, codex -> openai, antigravity -> google).
+  // Only harnesses bound to a single underlying vendor (claude -> anthropic, codex -> openai,
+  // antigravity -> google) imply a family; multi-model IDE/gateway wrappers (`cursor`,
+  // `opencode-tokenpass`, `opencode-go`) do not imply a family on their own.
   const harnessDirect = matchCanonicalToken(String(window.harness ?? '').toLowerCase().trim());
   if (harnessDirect) found.add(harnessDirect);
-
-  // If no concrete underlying family was discovered and harness is e.g. `cursor`, keep harness.
-  if (found.size === 0 && window.harness && !GENERIC_GATEWAY_TOKENS.has(window.harness)) {
-    found.add(window.harness);
-  }
 
   return [...found];
 }
 
-/** True when a window routes through `opencode-go/*` (strictly banned for Data Class 1). */
-export function isOpencodeGoWindow(window: { harness?: string; modelId?: string }): boolean {
-  const harness = String(window.harness ?? '').toLowerCase().trim();
-  const modelId = String(window.modelId ?? '').toLowerCase().trim();
-  return harness === 'opencode-go' || modelId.startsWith('opencode-go/') || modelId === 'opencode-go';
+/**
+ * True when any provider, harness, lane, or wrapper segment routes through `opencode-go`
+ * (e.g. `opencode-go/...`, `cursor/opencode-go/...`, `vercel/opencode-go/...`,
+ * `litellm:opencode-go/...`). Strictly banned for Data Class 1.
+ */
+export function isOpencodeGoWindow(window: {
+  harness?: string;
+  modelId?: string;
+  family?: string;
+  provider?: string;
+}): boolean {
+  const fields = [window.harness, window.modelId, window.family, window.provider];
+  for (const field of fields) {
+    if (typeof field !== 'string') continue;
+    const lower = field.toLowerCase().trim();
+    if (!lower) continue;
+    const segments = lower.split(/[/.:\s]+/).filter(Boolean);
+    for (const seg of segments) {
+      if (
+        seg === 'opencode-go' ||
+        seg === 'opencode_go' ||
+        seg.startsWith('opencode-go-') ||
+        seg.startsWith('opencode_go_')
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
+/**
+ * Resolve router policy while enforcing non-weakenable invariant ceilings:
+ *   - throttleThresholdPct <= 85 (skip any window >= 85%)
+ *   - surplusMaxUsedPct <= 70 (and <= effective throttleThresholdPct)
+ *   - surplusMaxHoursToReset <= 36
+ * Overrides may tighten these limits, never loosen them.
+ */
 function resolvePolicy(policy?: SurplusRouterPolicy): Required<SurplusRouterPolicy> {
-  const throttle = policy?.throttleThresholdPct ?? DEFAULT_THROTTLE_THRESHOLD_PCT;
-  const maxHours = policy?.surplusMaxHoursToReset ?? DEFAULT_SURPLUS_MAX_HOURS_TO_RESET;
-  const maxUsed = policy?.surplusMaxUsedPct ?? DEFAULT_SURPLUS_MAX_USED_PCT;
+  const rawThrottle = policy?.throttleThresholdPct;
+  const throttleThresholdPct =
+    typeof rawThrottle === 'number' && Number.isFinite(rawThrottle) && rawThrottle > 0
+      ? Math.min(rawThrottle, MAX_THROTTLE_THRESHOLD_PCT)
+      : DEFAULT_THROTTLE_THRESHOLD_PCT;
+
+  const rawMaxHours = policy?.surplusMaxHoursToReset;
+  const surplusMaxHoursToReset =
+    typeof rawMaxHours === 'number' && Number.isFinite(rawMaxHours) && rawMaxHours >= 0
+      ? Math.min(rawMaxHours, MAX_SURPLUS_MAX_HOURS_TO_RESET)
+      : DEFAULT_SURPLUS_MAX_HOURS_TO_RESET;
+
+  const rawMaxUsed = policy?.surplusMaxUsedPct;
+  const clampedMaxUsed =
+    typeof rawMaxUsed === 'number' && Number.isFinite(rawMaxUsed) && rawMaxUsed > 0
+      ? Math.min(rawMaxUsed, MAX_SURPLUS_MAX_USED_PCT)
+      : DEFAULT_SURPLUS_MAX_USED_PCT;
+
   return {
-    throttleThresholdPct:
-      typeof throttle === 'number' && Number.isFinite(throttle) && throttle > 0 && throttle <= 100
-        ? throttle
-        : DEFAULT_THROTTLE_THRESHOLD_PCT,
-    surplusMaxHoursToReset:
-      typeof maxHours === 'number' && Number.isFinite(maxHours) && maxHours >= 0
-        ? maxHours
-        : DEFAULT_SURPLUS_MAX_HOURS_TO_RESET,
-    surplusMaxUsedPct:
-      typeof maxUsed === 'number' && Number.isFinite(maxUsed) && maxUsed > 0 && maxUsed <= 100
-        ? maxUsed
-        : DEFAULT_SURPLUS_MAX_USED_PCT,
+    throttleThresholdPct,
+    surplusMaxHoursToReset,
+    surplusMaxUsedPct: Math.min(clampedMaxUsed, throttleThresholdPct),
     allowTokenPassForDataClass1: policy?.allowTokenPassForDataClass1 === true,
   };
 }
@@ -622,6 +666,19 @@ export function selectSurplusHarness(
   const rawMakerInputs = [request.makerFamily, request.makerModel, request.makerHarness].filter(
     (v): v is string => typeof v === 'string' && v.trim().length > 0,
   );
+  if (
+    request.tier === 'verify' &&
+    typeof request.makerFamily === 'string' &&
+    request.makerFamily.trim().length > 0 &&
+    !normalizeModelFamily(request.makerFamily)
+  ) {
+    return fail(
+      'MISSING_MAKER_IDENTITY',
+      `Verify tier received unresolvable makerFamily '${request.makerFamily}'; failing closed to preserve Maker != Checker.`,
+      [],
+      'human-gate',
+    );
+  }
   for (const input of rawMakerInputs) {
     const fam = normalizeModelFamily(input);
     if (fam && !GENERIC_GATEWAY_TOKENS.has(fam)) {
@@ -632,7 +689,7 @@ export function selectSurplusHarness(
   if (request.tier === 'verify' && makerFamilies.size === 0) {
     return fail(
       'MISSING_MAKER_IDENTITY',
-      'Verify tier requires makerFamily, makerModel, or makerHarness to enforce strict Maker != Checker family separation.',
+      'Verify tier requires a resolvable makerFamily, makerModel, or makerHarness to enforce strict Maker != Checker family separation.',
       [],
       'human-gate',
     );
@@ -728,10 +785,20 @@ export function selectSurplusHarness(
     }
 
     const windowFamilies = extractWindowFamilies(w);
-    const canonicalFamily = windowFamilies[0] ?? w.harness;
+    const canonicalFamily = windowFamilies[0] || w.harness;
 
-    // Strict Maker != Checker on verify tasks
+    // Strict Maker != Checker on verify tasks: require a resolved underlying model family on BOTH sides.
     if (request.tier === 'verify') {
+      if (windowFamilies.length === 0) {
+        skipped.push({
+          windowId: w.id,
+          harness: w.harness,
+          modelId: w.modelId,
+          code: 'UNRESOLVED_CHECKER_FAMILY',
+          reason: `Rejected for verify: cannot resolve canonical underlying model family for ${w.modelId} (fail-closed Maker != Checker).`,
+        });
+        continue;
+      }
       const sameFamily = windowFamilies.find((fam) => makerFamilies.has(fam));
       if (sameFamily) {
         skipped.push({
@@ -819,10 +886,13 @@ export function selectSurplusHarness(
         skipped,
       );
     }
-    if (request.tier === 'verify' && codes.has('MAKER_CHECKER_CONFLICT')) {
+    if (
+      request.tier === 'verify' &&
+      (codes.has('MAKER_CHECKER_CONFLICT') || codes.has('UNRESOLVED_CHECKER_FAMILY'))
+    ) {
       return fail(
         'NO_INDEPENDENT_CHECKER',
-        `No independent non-${primaryMakerFamily ?? 'maker'} checker window available for verify task.`,
+        `No verified independent non-${primaryMakerFamily ?? 'maker'} checker window available for verify task.`,
         skipped,
         'human-gate',
       );
