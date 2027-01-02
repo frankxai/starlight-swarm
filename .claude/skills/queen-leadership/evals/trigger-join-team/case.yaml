@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: trigger-join-team
+description: 'Should trigger queen-leadership: a person asks Queen to lead a team.'
+tags: [trigger, should-trigger]
+runs: 3
+execution:
+  prompt: 'Queen, join this team and lead the release. Three agents are already working in the repository.'
+  max_turns: 6
+  allowed_tools: [Skill, Read]
+graders:
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?queen-leadership"'

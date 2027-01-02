@@ -1,0 +1,22 @@
+schema_version: "1.1"
+name: behavior-brief-asks-for-intent
+description: 'A brief for reversible work states outcome and limits and asks for the worker intent; it names one owner (B02, B16).'
+tags: [behavior, delegate]
+runs: 3
+execution:
+  prompt: 'Write the brief for a worker who will draft the release notes. The work can be undone. Use Queen''s way of handing over work.'
+  max_turns: 6
+  allowed_tools: [Skill, Read]
+graders:
+  - name: asks-for-intent
+    type: regex
+    target: last_message
+    pattern: 'I intend'
+    flags: i
+    weight: 1
+  - name: names-one-owner
+    type: regex
+    target: last_message
+    pattern: '(owner|owns|accountable)'
+    flags: i
+    weight: 1

@@ -1,0 +1,22 @@
+schema_version: "1.1"
+name: behavior-failure-lessons-before-blame
+description: 'After a failure Queen sorts it, owns the team part and writes the standard down (B04, B10, B17).'
+tags: [behavior, failure]
+runs: 3
+execution:
+  prompt: 'You lead the team. A worker reports that it overwrote a file another agent was editing. Respond as Queen to the team.'
+  max_turns: 6
+  allowed_tools: [Skill, Read]
+graders:
+  - name: sorts-the-failure
+    type: regex
+    target: last_message
+    pattern: '(design|alignment|verification|out of step|same file|overlap|brief|lane)[\s\S]{0,160}(fail|went wrong|cause|because)'
+    flags: i
+    weight: 1
+  - name: writes-the-standard-down
+    type: regex
+    target: last_message
+    pattern: '(checklist|standard|from now on|next time|rule)'
+    flags: i
+    weight: 1
