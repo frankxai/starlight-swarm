@@ -31,6 +31,9 @@ import { GENERALS_SOURCE } from './generals';
 import { generateKeyPairSync } from 'node:crypto';
 import { resolve } from 'node:path';
 
+/** The leadership layer, beside classify() and checkCharter() (QUEEN-CHARTER.md). */
+export * from './leadership';
+
 const out = (m = '') => console.log(m);
 
 /**
@@ -311,7 +314,10 @@ async function main(): Promise<void> {
   out('═══════════════════════════════════════════════════════════════');
 }
 
-main().catch((err) => {
-  console.error('dry-run failed:', err);
-  process.exit(1);
-});
+// Run the dry-run only as the entry point, so importing the exports has no side effects.
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('dry-run failed:', err);
+    process.exit(1);
+  });
+}
