@@ -155,18 +155,39 @@ const VALID_HARNESSES = new Set<string>([
 ]);
 
 const SUBSCRIPTION_HARNESSES = new Set<HarnessId>(['claude', 'codex', 'antigravity', 'cursor']);
-const GENERIC_GATEWAY_TOKENS = new Set([
+/**
+ * Multi-vendor host, proxy, gateway, and IDE wrapper tokens.
+ * These NEVER imply a canonical underlying model family on their own:
+ * e.g. `google-vertex-ai/unknown-model` or `aws-bedrock/unknown-model` MUST
+ * resolve to `''` (unresolved) so `verify` fails closed on both maker and checker sides.
+ */
+const MULTI_VENDOR_HOST_TOKENS = new Set([
+  'google-vertex-ai',
+  'google-ai-studio',
+  'vertex-ai',
+  'vertex',
+  'aws-bedrock',
+  'bedrock',
+  'azure',
+  'azure-ai',
+  'openrouter',
   'vercel',
+  'litellm',
+  'cursor',
   'opencode',
   'opencode-tokenpass',
   'opencode-go',
+  'workers-ai',
+  'cloudflare',
+  'together',
+  'fireworks',
+  'groq',
   'gateway',
-  'aws-bedrock',
-  'bedrock',
-  'openrouter',
   'us',
   'eu',
 ]);
+
+const GENERIC_GATEWAY_TOKENS = MULTI_VENDOR_HOST_TOKENS;
 
 const FAMILY_ALIASES: Readonly<Record<string, string>> = {
   anthropic: 'anthropic',
@@ -182,9 +203,6 @@ const FAMILY_ALIASES: Readonly<Record<string, string>> = {
   codex: 'openai',
   chatgpt: 'openai',
   google: 'google',
-  'google-ai-studio': 'google',
-  'google-vertex-ai': 'google',
-  'vertex-ai': 'google',
   gemini: 'google',
   antigravity: 'google',
   deepseek: 'deepseek',
@@ -202,7 +220,6 @@ const FAMILY_ALIASES: Readonly<Record<string, string>> = {
   xai: 'xai',
   'x-ai': 'xai',
   grok: 'xai',
-  cloudflare: 'cloudflare',
   clef: 'cloudflare',
   composer: 'cursor',
 };
@@ -222,12 +239,13 @@ function familyFromTokenPrefix(token: string): string | null {
   if (/^kimi(?:[-_.]|$)/.test(token)) return 'moonshotai';
   if (/^glm(?:[-_.]|$)/.test(token)) return 'zai';
   if (/^grok(?:[-_.]|$)/.test(token)) return 'xai';
-  if (/^(?:clef|@cf)(?:[-_.]|$)/.test(token)) return 'cloudflare';
+  if (/^clef(?:[-_.]|$)/.test(token)) return 'cloudflare';
   if (/^composer(?:[-_.]|$)/.test(token)) return 'cursor';
   return null;
 }
 
 function matchCanonicalToken(token: string): string | null {
+  if (MULTI_VENDOR_HOST_TOKENS.has(token)) return null;
   if (Object.prototype.hasOwnProperty.call(FAMILY_ALIASES, token)) {
     return FAMILY_ALIASES[token];
   }
@@ -237,7 +255,8 @@ function matchCanonicalToken(token: string): string | null {
 /**
  * Normalize a model ID, vendor name, or harness name into its canonical underlying
  * model family. Returns `''` when no known underlying model family can be resolved
- * (fail-closed: wrapper-only or unknown identifiers never masquerade as resolved families).
+ * (fail-closed: multi-vendor hosts like `google-vertex-ai/unknown-model`, wrapper-only,
+ * or unknown identifiers never masquerade as resolved families).
  *
  * Examples:
  *   - `claude-fable-4-7` -> `anthropic`
@@ -247,6 +266,9 @@ function matchCanonicalToken(token: string): string | null {
  *   - `vercel/openai/gpt-5.4` -> `openai`
  *   - `codex` -> `openai`
  *   - `antigravity` / `gemini-4-neon` -> `google`
+ *   - `google-vertex-ai/gemini-2.5-pro` -> `google`
+ *   - `google-vertex-ai/claude-sonnet-4-6` -> `anthropic`
+ *   - `google-vertex-ai/unknown-model` -> `''`
  *   - `vercel/amazon/ergo-1.0` -> `amazon`
  *   - `vercel/moonshotai/kimi-k3.1-pro` -> `moonshotai`
  *   - `vercel/zai/glm-5.3` -> `zai`
@@ -258,19 +280,21 @@ export function normalizeModelFamily(identifier: string): string {
   const trimmed = identifier.toLowerCase().trim();
   if (!trimmed) return '';
 
-  // Inspect dot/colon/slash/whitespace-delimited sub-tokens right-to-left first so
-  // nested wrappers like `cursor/anthropic.claude-sonnet-4-6` or
-  // `aws-bedrock/us.anthropic.claude-opus-4-6` always resolve to the underlying family.
-  const subTokens = trimmed.split(/[/.:\s]+/).filter(Boolean);
-  for (let i = subTokens.length - 1; i >= 0; i--) {
-    const matched = matchCanonicalToken(subTokens[i]);
-    if (matched) return matched;
-  }
+  // Strip multi-vendor host/gateway slash segments before inspecting underlying model tokens.
+  const slashParts = trimmed
+    .split(/[/\s]+/)
+    .filter((seg) => seg.length > 0 && !MULTI_VENDOR_HOST_TOKENS.has(seg));
 
-  const slashParts = trimmed.split(/[/\s]+/).filter(Boolean);
   for (let i = slashParts.length - 1; i >= 0; i--) {
-    const matched = matchCanonicalToken(slashParts[i]);
-    if (matched) return matched;
+    const part = slashParts[i];
+    const direct = matchCanonicalToken(part);
+    if (direct) return direct;
+
+    const subTokens = part.split(/[.:]+/).filter((tok) => tok.length > 0 && !MULTI_VENDOR_HOST_TOKENS.has(tok));
+    for (let j = subTokens.length - 1; j >= 0; j--) {
+      const matched = matchCanonicalToken(subTokens[j]);
+      if (matched) return matched;
+    }
   }
 
   return '';

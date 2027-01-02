@@ -914,4 +914,117 @@ describe('cross-harness guardrail regressions (PR #70)', () => {
     assert.equal(directFree.estimatedCostMicroUsd, 0);
     assert.equal(directFree.remainingFreeTierUnits, 49_000);
   });
+
+  it('7. treats multi-vendor host prefixes (google-vertex-ai/unknown-model) as unresolved on both maker and checker sides', () => {
+    for (const unresolved of [
+      'google-vertex-ai/unknown-model',
+      'vertex-ai/unknown-model',
+      'aws-bedrock/unknown-model',
+      'azure-ai/unknown-model',
+      'openrouter/unknown-model',
+      'litellm/unknown-model',
+      'cloudflare/unknown-model',
+      'workers-ai/unknown-model',
+      'together/unknown-model',
+      'fireworks/unknown-model',
+      'groq/unknown-model',
+    ]) {
+      assert.equal(normalizeModelFamily(unresolved), '', `Expected unresolved family for ${unresolved}`);
+    }
+
+    // Known underlying models behind multi-vendor hosts still resolve accurately
+    assert.equal(normalizeModelFamily('google-vertex-ai/gemini-2.5-pro'), 'google');
+    assert.equal(normalizeModelFamily('google-vertex-ai/claude-sonnet-4-6'), 'anthropic');
+
+    // Checker using cursor + google-vertex-ai/unknown-model MUST be rejected against Anthropic maker
+    const vertexUnknownChecker: HarnessQuotaWindow[] = [
+      {
+        id: 'cursor-vertex-unknown',
+        harness: 'cursor',
+        modelId: 'google-vertex-ai/unknown-model',
+        usedPct: 15,
+        hoursToReset: 12,
+      },
+    ];
+    const checkerRejected = selectSurplusHarness(vertexUnknownChecker, {
+      tier: 'verify',
+      profile: 'coding',
+      dataClass: 1,
+      makerFamily: 'anthropic',
+    });
+    assert.equal(checkerRejected.ok, false);
+    if (!checkerRejected.ok) {
+      assert.equal(checkerRejected.refusalCode, 'NO_INDEPENDENT_CHECKER');
+      assert.equal(checkerRejected.escalation, 'human-gate');
+      assert.equal(checkerRejected.skipped[0].code, 'UNRESOLVED_CHECKER_FAMILY');
+    }
+
+    // Same unknown model as maker against Claude checker MUST also fail closed
+    const claudeChecker: HarnessQuotaWindow[] = [
+      {
+        id: 'claude-checker',
+        harness: 'claude',
+        modelId: 'claude-sonnet-4-6',
+        usedPct: 20,
+        hoursToReset: 12,
+      },
+    ];
+    const makerRejected = selectSurplusHarness(claudeChecker, {
+      tier: 'verify',
+      profile: 'coding',
+      dataClass: 1,
+      makerModel: 'google-vertex-ai/unknown-model',
+    });
+    assert.equal(makerRejected.ok, false);
+    if (!makerRejected.ok) {
+      assert.equal(makerRejected.refusalCode, 'MISSING_MAKER_IDENTITY');
+      assert.equal(makerRejected.escalation, 'human-gate');
+    }
+  });
+
+  it('8. ranks free-tier strictly ahead of startup-credits regardless of historical utilization and handles 0-unit positive fallback', () => {
+    // Exhaust cf:vectorize free units, leave sb:pgvector-hnsw free, set historical spentUsd=25 / budgetCeilingUsd=1
+    const topo = createDefaultStartupCreditTopology({
+      cloudflareCreditUsd: 500,
+      supabaseCreditUsd: 300,
+      cloudflareExpiresAtIso: '2027-01-10T00:00:00Z',
+    });
+    topo.planes['cf:vectorize'].freeTier.usedUnits = 30_000_000;
+    topo.planes['sb:pgvector-hnsw'].spentUsd = 25;
+    topo.planes['sb:pgvector-hnsw'].budgetCeilingUsd = 1;
+
+    const placement = routeTopologyWorkload(
+      topo,
+      {
+        workload: 'vector-search',
+        estimatedUnits: 1_000,
+        estimatedCostUsd: 2,
+      },
+      NOW_MS,
+    );
+    assert.equal(placement.ok, true);
+    assert.equal(placement.selectedServiceId, 'sb:pgvector-hnsw');
+    assert.equal(placement.selectedProvider, 'supabase');
+    assert.equal(placement.fundingSource, 'free-tier');
+
+    // Zero units with positive fallback cost routes via free-tier at $0 while free-tier headroom remains
+    const zeroUnitWithFallback = evaluateServiceSpend(
+      topo,
+      { serviceId: 'sb:pgvector-hnsw', estimatedUnits: 0, estimatedCostUsd: 2 },
+      NOW_MS,
+    );
+    assert.equal(zeroUnitWithFallback.ok, true);
+    assert.equal(zeroUnitWithFallback.fundingSource, 'free-tier');
+    assert.equal(zeroUnitWithFallback.estimatedCostMicroUsd, 0);
+
+    // Zero units with positive cost when free-tier headroom IS exhausted draws startup credits
+    const zeroUnitExhausted = evaluateServiceSpend(
+      topo,
+      { serviceId: 'cf:vectorize', estimatedUnits: 0, estimatedCostUsd: 2 },
+      NOW_MS,
+    );
+    assert.equal(zeroUnitExhausted.ok, true);
+    assert.equal(zeroUnitExhausted.fundingSource, 'startup-credit');
+    assert.equal(zeroUnitExhausted.estimatedCostMicroUsd, 2_000_000);
+  });
 });

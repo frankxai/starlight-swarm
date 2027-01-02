@@ -775,10 +775,11 @@ export function evaluateServiceSpend(
     poolAllocatedMicro > 0 ? poolSpentMicro / poolAllocatedMicro : poolSpentMicro > 0 ? 1 : 0;
 
   // Tier 1: Free-tier coverage (zero startup-credit or cash spend).
-  // When requested units fit inside available free-tier headroom, the free-tier route
-  // is selected at $0 regardless of whether the post-free fallback cost estimate is > 0.
+  // When requested units fit inside available free-tier headroom (including 0-unit probes
+  // when free-tier headroom remains), the free-tier route is selected at $0 regardless of
+  // whether the post-free fallback cost estimate is > 0.
   const coveredByFreeTier =
-    (request.estimatedUnits === 0 && request.estimatedCostUsd === 0) ||
+    (request.estimatedUnits === 0 && (request.estimatedCostUsd === 0 || remainingFreeTierUnits > 0)) ||
     (request.estimatedUnits > 0 && request.estimatedUnits <= remainingFreeTierUnits);
   if (coveredByFreeTier) {
     const projectedFreeUnits = plane.freeTier.usedUnits + request.estimatedUnits;
@@ -1100,39 +1101,49 @@ export function routeTopologyWorkload(
     );
   }
 
-  const scoreCandidate = (entry: { serviceId: ServicePlaneId; provider: CloudProvider; evalResult: ServiceSpendEvaluation; expiresMs: number }): number => {
-    const { provider, evalResult, expiresMs } = entry;
-    let score = 0;
+  // Strict lexicographic ranking:
+  //   1. Funding source: 'free-tier' ($0) ALWAYS outranks 'startup-credit' regardless of historical utilization
+  //   2. Guard health: 'ok' outranks 'soft-warn'
+  //   3. For startup credits: expiring-soonest (<= 21d) outranks longer-lived/non-expiring credits
+  //   4. Caller preferredProvider tie-breaker
+  //   5. Lower utilization (free-tier utilization for free-tier; projected service+pool utilization for credits)
+  //   6. Deterministic serviceId code-unit order
+  const compareCandidates = (
+    a: { serviceId: ServicePlaneId; provider: CloudProvider; evalResult: ServiceSpendEvaluation; expiresMs: number },
+    b: { serviceId: ServicePlaneId; provider: CloudProvider; evalResult: ServiceSpendEvaluation; expiresMs: number },
+  ): number => {
+    const fundRank = (f: FundingSource): number => (f === 'free-tier' ? 0 : f === 'startup-credit' ? 1 : 2);
+    const fundDiff = fundRank(a.evalResult.fundingSource) - fundRank(b.evalResult.fundingSource);
+    if (fundDiff !== 0) return fundDiff;
 
-    // 1. Free-tier ($0 spend) strictly beats startup-credit spend
-    score += evalResult.fundingSource === 'free-tier' ? 0 : 100;
+    const statusRank = (s: SpendGuardStatus): number => (s === 'ok' ? 0 : s === 'soft-warn' ? 1 : 2);
+    const statusDiff = statusRank(a.evalResult.status) - statusRank(b.evalResult.status);
+    if (statusDiff !== 0) return statusDiff;
 
-    // 2. Healthy 'ok' beats 'soft-warn'
-    score += evalResult.status === 'ok' ? 0 : 25;
-
-    // 3. For startup credits, burn expiring-soonest credits (<= 21 days) before non-expiring credits
-    if (evalResult.fundingSource === 'startup-credit' && Number.isFinite(expiresMs)) {
-      const remainingMs = Math.max(0, expiresMs - nowMs);
-      if (remainingMs <= EXPIRY_PRIORITY_WINDOW_MS) {
-        score -= 15 * (1 - remainingMs / EXPIRY_PRIORITY_WINDOW_MS);
-      }
+    if (a.evalResult.fundingSource === 'startup-credit') {
+      const aRem = Number.isFinite(a.expiresMs) ? Math.max(0, a.expiresMs - nowMs) : Number.POSITIVE_INFINITY;
+      const bRem = Number.isFinite(b.expiresMs) ? Math.max(0, b.expiresMs - nowMs) : Number.POSITIVE_INFINITY;
+      const aExpiring = aRem <= EXPIRY_PRIORITY_WINDOW_MS;
+      const bExpiring = bRem <= EXPIRY_PRIORITY_WINDOW_MS;
+      if (aExpiring !== bExpiring) return aExpiring ? -1 : 1;
+      if (aExpiring && bExpiring && aRem !== bRem) return aRem - bRem;
     }
 
-    // 4. Honor caller's preferredProvider when funding tier & health tie
-    if (request.preferredProvider && provider === request.preferredProvider) {
-      score -= 8;
+    if (request.preferredProvider) {
+      const aPref = a.provider === request.preferredProvider ? 0 : 1;
+      const bPref = b.provider === request.preferredProvider ? 0 : 1;
+      if (aPref !== bPref) return aPref - bPref;
     }
 
-    // 5. Lower projected service + pool utilization preferred
-    score += evalResult.projectedServiceUtilization * 5 + evalResult.projectedPoolUtilization * 3;
-    return score;
+    const utilScore = (entry: { evalResult: ServiceSpendEvaluation }): number =>
+      entry.evalResult.projectedServiceUtilization * 5 + entry.evalResult.projectedPoolUtilization * 3;
+    const utilDiff = utilScore(a) - utilScore(b);
+    if (utilDiff !== 0) return utilDiff;
+
+    return a.serviceId < b.serviceId ? -1 : a.serviceId > b.serviceId ? 1 : 0;
   };
 
-  accepted.sort((a, b) => {
-    const diff = scoreCandidate(a) - scoreCandidate(b);
-    if (diff !== 0) return diff;
-    return a.serviceId < b.serviceId ? -1 : a.serviceId > b.serviceId ? 1 : 0;
-  });
+  accepted.sort(compareCandidates);
 
   const winner = accepted[0];
   return {
