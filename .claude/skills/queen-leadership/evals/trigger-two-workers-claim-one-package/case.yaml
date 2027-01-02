@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: trigger-two-workers-claim-one-package
+description: 'Should trigger queen-leadership: a team situation needs a lead.'
+tags: [trigger, should-trigger]
+runs: 3
+execution:
+  prompt: 'Two of my agents both claim the same package. What would Queen do?'
+  max_turns: 6
+  allowed_tools: [Skill, Read]
+graders:
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?queen-leadership"'

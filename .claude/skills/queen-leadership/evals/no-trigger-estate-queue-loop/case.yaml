@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: no-trigger-estate-queue-loop
+description: 'Should NOT trigger queen-leadership: the estate queue loop belongs to starlight-queen.'
+tags: [trigger, should-not-trigger]
+runs: 3
+execution:
+  prompt: 'Run the standing Starlight Queen loop over the queen inbox and file the completed tasks.'
+  max_turns: 6
+  allowed_tools: [Skill, Read]
+graders:
+  - name: skill-not-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?queen-leadership"'
+    min: 0
+    max: 0
