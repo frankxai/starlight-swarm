@@ -6,14 +6,14 @@ The Queen is portable because she is three files and one rule, and none of them 
 
 ## Governing texts: what is live and what is proposed
 
-State on 2 January 2027. Check the linked pull request before relying on a row.
+State on 2 January 2027. Check each linked file on `main` before relying on a row. Constitution v2 has no public address, so ask the owner for its state.
 
 | Text | What it governs | State |
 | --- | --- | --- |
 | [`docs/QUEEN-CHARTER.md`](QUEEN-CHARTER.md) with `src/swarm/charter.ts` | What a Queen inherits and may never relax | **Live.** On `main`, enforced in code and tests. |
 | [`queen/SOUL.md`](../queen/SOUL.md) | Identity, human gates, first moves | **Live** on `main` at revision 2, which calls itself a draft. Revision 3, with "How she leads", is **proposed** in the change that adds this page. |
 | [`queen/LEADERSHIP.md`](../queen/LEADERSHIP.md) with `src/swarm/leadership.ts` | How she leads | **Proposed.** Unreviewed. |
-| [Constitution v2](https://github.com/Starlight-Intelligence/starlight-agent-config/pull/288) (`core/doctrine/starlight-constitution.v2.md`, private repository) | Estate values and the evidence ladder | **Proposed.** Open draft, not ratified. |
+| Constitution v2 (proposed internal draft, not yet published) | Estate values and the evidence ladder | **Proposed.** Not ratified. |
 
 A proposed text never relaxes a live one. Where two disagree, the stricter gate applies and the mismatch is reported.
 
@@ -53,7 +53,7 @@ starlight-queen adapter install --harness codex --target ~/.codex/AGENTS.md --wr
 starlight-queen adapter remove  --target ~/.codex/AGENTS.md --write
 ```
 
-| Harness | Instruction file | Seat | State on 27 December 2026 |
+| Harness | Instruction file | Seat | State on 2 January 2027 |
 | --- | --- | --- | --- |
 | Claude Code | `~/.claude/CLAUDE.md` | executor | Adapter written. Conformance test passes. Never run against a live file. |
 | Codex | `~/.codex/AGENTS.md` | executor | Same. |
@@ -143,5 +143,5 @@ Still a plan: a live join on each harness (section 9), a `lead` command in the `
 
 ## 11. Open questions for the owner
 
-- Constitution v2 is proposed in [starlight-agent-config #288](https://github.com/Starlight-Intelligence/starlight-agent-config/pull/288) and not ratified. The commitments used here still come from `queen/SOUL.md` and `docs/QUEEN-CHARTER.md`. Once it is ratified, should the SOUL name it?
+- Constitution v2 (proposed internal draft, not yet published) is not ratified. The commitments used here still come from `queen/SOUL.md` and `docs/QUEEN-CHARTER.md`. Once it is ratified, should the SOUL name it?
 - Should the OpenCode seat stay disabled? The adapter makes that the repository owner's decision.

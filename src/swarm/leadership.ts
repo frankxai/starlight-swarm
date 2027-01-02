@@ -10,9 +10,9 @@
  *   this module     how she leads
  *
  * Like the charter, this layer may only RAISE a gate. Its handoff rules are
- * stricter than the escalation spine in two places on purpose: an in-cap payment
- * and a scheduled post reach a person, because queen/SOUL.md says to apply the
- * stricter of the gates.
+ * stricter than the escalation spine in three places on purpose: a payment
+ * within its cap, a spend within its cap and a scheduled post all reach a
+ * person, because queen/SOUL.md says to apply the stricter of the gates.
  *
  * It reads and plans. It performs no action, calls no model and opens no socket.
  * It acts on the facts the caller declares and does not parse prose for intent.
@@ -234,8 +234,9 @@ function directionFor(member: TeamMember): LeadershipPlan['directions'][number] 
 }
 
 function ownerFor(s: Situation): LeadershipPlan['owner'] {
+  // A blank id names nobody, so it never matches a blank claimant or a missing maker.
   const claimants = new Set((s.claimants ?? []).map(same));
-  const claiming = s.team.filter((m) => claimants.has(same(m.id)));
+  const claiming = s.team.filter((m) => same(m.id) !== '' && claimants.has(same(m.id)));
   if (claiming.length > 0) {
     const pick = mostReady(claiming)!;
     return {
@@ -243,14 +244,16 @@ function ownerFor(s: Situation): LeadershipPlan['owner'] {
       reason: `${claiming.length} claimed the package. ${pick.id} is the most ready on it; record the change.`,
     };
   }
-  const maker = s.team.find((m) => same(m.id) === same(s.maker));
+  const makerKey = same(s.maker);
+  const maker = makerKey ? s.team.find((m) => same(m.id) === makerKey) : undefined;
   if (maker) return { id: maker.id, reason: 'Made the work and stays accountable for it.' };
   const pick = mostReady(s.team);
   return pick ? { id: pick.id, reason: 'Most ready on this task.' } : null;
 }
 
 function checkerFor(s: Situation, makerId: string | undefined): Checker {
-  const maker = s.team.find((m) => same(m.id) === same(makerId));
+  const makerKey = same(makerId);
+  const maker = makerKey ? s.team.find((m) => same(m.id) === makerKey) : undefined;
   const makerProvider = same(maker?.provider);
   if (!maker || !makerProvider) {
     return { kind: 'person', reason: "The maker's provider is not known, so independence cannot be shown." };
@@ -298,6 +301,9 @@ function blockersFor(s: Situation): string[] {
   const blockers: string[] = [];
   if (!s.goal?.trim()) blockers.push('No goal is written down (B20).');
   if (s.team.length === 0) blockers.push('No worker to own the package (B16).');
+  if (s.team.some((m) => !same(m.id))) {
+    blockers.push('A worker has no id, so an owner and a checker cannot be named (B16).');
+  }
   const ids = new Set(s.team.map((m) => same(m.id)));
   for (const claimant of s.claimants ?? []) {
     if (!ids.has(same(claimant))) blockers.push(`${claimant} claims the package but is not on the team (B16).`);
@@ -339,11 +345,14 @@ export function lead(s: Situation): LeadershipPlan {
 export function renderPlan(plan: LeadershipPlan): string {
   const lines = [`Goal: ${plan.goal}`, `Phase: ${plan.phase}`];
   if (plan.committer === 'person') {
+    const { howSheLeads, whoDecides } = plan.verdict!.layers;
+    // The spine can send a step up with no handoff rule of this layer, and a person still needs the reason.
+    const reasons = howSheLeads.handoffs.length > 0 ? howSheLeads.handoffs.map((h) => h.reason) : [whoDecides.reason];
     lines.push(
       'This step is yours to decide.',
       `Queen will not carry it out on her own word: ${plan.goal}`,
       'She prepares it and stops.',
-      ...plan.verdict!.layers.howSheLeads.handoffs.map((h) => `Handed up. ${h.reason}`),
+      ...reasons.map((reason) => `Handed up. ${reason}`),
     );
   }
   if (plan.committer === 'nobody') {

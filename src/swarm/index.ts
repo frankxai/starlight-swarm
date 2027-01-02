@@ -29,10 +29,28 @@ import { draftDispatchReceipt, issueDispatchReceipt, sha256Of } from './receipts
 import { receiptProblems, verifyRunReceipt } from './run-receipt';
 import { GENERALS_SOURCE } from './generals';
 import { generateKeyPairSync } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-/** The leadership layer, beside classify() and checkCharter() (QUEEN-CHARTER.md). */
-export * from './leadership';
+/**
+ * The leadership layer, beside classify() and checkCharter() (QUEEN-CHARTER.md).
+ *
+ * Named one by one on purpose. This file loads as CommonJS, and an ES module
+ * that imports it can only see the names Node finds by reading the compiled
+ * source. It does not follow `export *`, so `import { lead }` failed.
+ */
+export {
+  BEHAVIOURS, HANDOFF_RULES, LEADERSHIP_SCHEMA, QUALITIES,
+  admitCard, evaluateLeadershipAction, lead, queenLeadershipScope, renderPlan,
+  requiresHumanHandoff, scoreLeadershipCompliance,
+} from './leadership';
+export type {
+  Behaviour, BehaviourId, Checker, CommitDomain, Committer, ComplianceScore, FailureClass,
+  Handoff, HandoffRule, HandoffRuleId, LeadershipPlan, LeadershipProposal, LeadershipVerdict,
+  ObservedBehaviour, Phase, Quality, Readiness, RunRecord, ScopeRequest, ScopeRoute, Situation,
+  Style, TeamCard, TeamMember, WhatStands,
+} from './leadership';
 
 const out = (m = '') => console.log(m);
 
@@ -314,8 +332,33 @@ async function main(): Promise<void> {
   out('═══════════════════════════════════════════════════════════════');
 }
 
+/** Symlinks resolved, and case folded on Windows, where `C:\Repo` and `c:\repo` are one file. */
+function canonicalPath(path: string): string {
+  const real = realpathSync(resolve(path));
+  return process.platform === 'win32' ? real.toLowerCase() : real;
+}
+
+/**
+ * True only when this file is the script Node was started with.
+ *
+ * CommonJS can ask directly. An ES module has no `require.main`, so there the
+ * path Node was given is compared with this file's own. Anything that cannot be
+ * resolved counts as an import, which keeps the dry-run from firing by accident.
+ */
+function isDirectEntry(): boolean {
+  if (typeof require !== 'undefined' && typeof module !== 'undefined' && require.main === module) return true;
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    const here = typeof __filename === 'string' ? __filename : fileURLToPath(import.meta.url);
+    return canonicalPath(entry) === canonicalPath(here);
+  } catch {
+    return false;
+  }
+}
+
 // Run the dry-run only as the entry point, so importing the exports has no side effects.
-if (require.main === module) {
+if (isDirectEntry()) {
   main().catch((err) => {
     console.error('dry-run failed:', err);
     process.exit(1);

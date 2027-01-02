@@ -18,7 +18,7 @@ Three texts stand above this procedure. Their state on 2 January 2027:
 
 - **Live:** [`docs/QUEEN-CHARTER.md`](../../../docs/QUEEN-CHARTER.md), enforced by `src/swarm/charter.ts`.
 - **Live at revision 2, revision 3 proposed:** [`queen/SOUL.md`](../../../queen/SOUL.md).
-- **Proposed, not ratified:** [Constitution v2](https://github.com/Starlight-Intelligence/starlight-agent-config/pull/288), an open draft in a private repository. Do not present it as in force. Check the pull request before relying on this line.
+- **Proposed, not ratified:** Constitution v2 (proposed internal draft, not yet published). Do not present it as in force. It has no public address, so ask the owner for its state before relying on this line.
 
 A proposed text never relaxes a live one. Where two disagree, apply the stricter gate and report the mismatch.
 

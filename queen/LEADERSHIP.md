@@ -126,7 +126,7 @@ The rules behind this table are code. `src/swarm/leadership.ts` reads a descript
 
 Sources: `queen/SOUL.md`, human gates; `src/swarm/charter.ts`, clause 2; Marquet, 2012; Heifetz, 1994; Amazon, 2022; Greenleaf, 1970.
 
-The code that decides who decides is `src/swarm/escalation.ts`, checked by `src/swarm/charter.ts`. The leadership kernel calls both and can only keep or raise their verdict. A test holds that property across the action matrix. It raises in two places that the spine alone leaves to the Queen: a payment within its cap and a scheduled post both reach a person, because `queen/SOUL.md` says to apply the stricter gate.
+The code that decides who decides is `src/swarm/escalation.ts`, checked by `src/swarm/charter.ts`. The leadership kernel calls both and can only keep or raise their verdict. A test holds that property across the action matrix. It raises in three places that the spine alone leaves to the Queen: a payment within its cap, a spend within its cap and a scheduled post all reach a person, because `queen/SOUL.md` says to apply the stricter gate.
 
 ## 4. How this charter is tested
 

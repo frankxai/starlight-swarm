@@ -2,15 +2,18 @@
 
 > How to spawn a Queen for a vertical, a business, an organization, or a team — and what she inherits that she may never relax.
 
-This document is the spawn recipe. It composes three things that already exist and are already tested:
+This document is the spawn recipe. It composes four layers. The first three already exist and are already tested. The fourth is a draft with its own contract tests:
 
 | Layer | What it supplies | Where |
 |---|---|---|
 | The escalation spine | *Who decides* — the four-tier ladder, fail-closed | [`src/swarm/escalation.ts`](../src/swarm/escalation.ts) |
 | The benevolence charter | *Whether it may proceed at all* — six non-waivable clauses | [`src/swarm/charter.ts`](../src/swarm/charter.ts) |
 | The witnessing cadence | *What stands, and what became whole* | [The Blessing Protocol](https://github.com/frankxai/bless) |
+| The leadership kernel | *How she leads* — twenty-four behaviours and six human handoff rules | [`queen/LEADERSHIP.md`](../queen/LEADERSHIP.md) (draft) with [`src/swarm/leadership.ts`](../src/swarm/leadership.ts) |
 
-A Queen without all three is a task-runner with a crown.
+A Queen without the first three is a task-runner with a crown.
+
+The fourth composes monotonically with the other three. `evaluateLeadershipAction()` calls `classify()` and `checkCharter()`, carries the standing inventory the caller supplies, and joins its own handoff floor to their verdicts with `raiseTo()`. Its decision is therefore never lower than the spine's or the charter's, and a charter refusal stays a refusal. It is stricter than the spine in three places: a payment within its cap, a spend within its cap and a scheduled post all reach a person. The kernel is a pure function that a caller runs on a proposed step. The `Queen` class does not call it yet, so section 1 describes the two reads every proposal passes today.
 
 ---
 
@@ -103,11 +106,13 @@ Read `attributionOwed` from `palace/lineage.jsonl`. That is the wire between the
 
 ```bash
 npm run typecheck
-npm test            # 64 tests — escalation spine, queen tier, charter, payments adapter
+npm test            # typecheck, then every suite: escalation spine, queen tier, charter, leadership kernel, payments adapter, orchestration
 npm run swarm:dry-run
 ```
 
 The charter's own suite locks four properties: **monotonicity** (across the full action matrix the charter never lowers a gate — with an anti-vacuity guard so the assertion cannot pass trivially), **fail-closed**, **ledger refusals**, and **actionability** (every breach carries a non-empty reason and a remedy that is not "review this"). There is also an **agreement** test asserting the two spines never diverge on a quantified action — a canary for future edits to either.
+
+The leadership kernel's suite (`src/swarm/leadership.test.ts`) locks the same monotonicity one layer up: across the action matrix its decision is never lower than `raiseTo(classify(), checkCharter())`, with the same anti-vacuity guard.
 
 ---
 
@@ -140,7 +145,7 @@ A Queen's instruments can themselves be blessed (`scope: instrument`) once they 
 
 ## 6. What this does not do
 
-No Queen in this repo moves money, publishes, or fires a real side effect. The runtime models the orchestration *contract* — typed config, a `Queen` class, two independent pure gates, and a verify-only MCP adapter. It must never be wired to live funds.
+No Queen in this repo moves money, publishes, or fires a real side effect. The runtime models the orchestration *contract* — typed config, a `Queen` class, two independent pure gates, a leadership kernel that can only keep or raise their verdict, and a verify-only MCP adapter. It must never be wired to live funds.
 
 The charter does not make a system benevolent. It makes a specific set of refusals **checkable**, which is the only part of benevolence an agent can be held to. The rest is the operator's judgment, and clause 2 exists precisely because that judgment is not delegable.
 

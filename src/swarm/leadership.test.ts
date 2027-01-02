@@ -9,6 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -100,6 +101,10 @@ test('money: every money domain and money-moving action reaches a person', () =>
   const inCap = { action: action({ kind: 'payment', movesMoney: true, amount: 40, cap: 100 }) };
   assert.equal(classify(inCap.action).decision, 'queen-gate');
   assert.equal(evaluateLeadershipAction(inCap).decision, 'human-gate');
+  // A spend inside its cap is the third place this layer is stricter than the spine.
+  const spend = { action: action({ kind: 'spend', amount: 40, cap: 100 }) };
+  assert.notEqual(classify(spend.action).decision, 'human-gate');
+  assert.equal(evaluateLeadershipAction(spend).decision, 'human-gate');
 });
 
 test('outward: publishing, sends, identity, DNS and legal reach a person', () => {
@@ -262,6 +267,49 @@ test('checker: never the maker, a second provider where one is proven, else a pe
   assert.equal(person([{ id: 'a', provider: 'openai' }]), 'person');
 });
 
+test('a blank worker id matches no maker or claimant, and blocks the plan', () => {
+  const blankFirst: TeamMember[] = [
+    { id: '  ', readiness: 'high', provider: 'anthropic' },
+    { id: 'forge', readiness: 'some', provider: 'openai' },
+  ];
+  const made = 'Made the work and stays accountable for it.';
+
+  // No maker was named. The blank worker used to be read as the maker, with forge as its checker.
+  for (const extra of [{}, { maker: '' }, { maker: '   ' }] as Partial<Situation>[]) {
+    const plan = lead(situation({ team: blankFirst, ...extra }));
+    assert.notEqual(plan.owner?.reason, made, JSON.stringify(extra));
+    assert.equal(plan.checker.kind, 'person', JSON.stringify(extra));
+    assert.match(plan.blockers.join(), /A worker has no id/, JSON.stringify(extra));
+  }
+
+  // A blank claimant does not hand the package to the blank worker.
+  const claimed = lead(situation({ team: blankFirst, claimants: [' '] }));
+  assert.doesNotMatch(claimed.owner?.reason ?? '', /claimed the package/);
+
+  // A named maker on the same team is still found, and the plan stays blocked.
+  const named = lead(situation({ team: blankFirst, maker: 'forge' }));
+  assert.deepEqual([named.owner?.id, named.owner?.reason], ['forge', made]);
+  assert.match(named.blockers.join(), /A worker has no id/);
+
+  // A missing id is treated like a blank one.
+  const missing = lead(situation({ team: [{ provider: 'openai' } as TeamMember, ...team] }));
+  assert.match(missing.blockers.join(), /A worker has no id/);
+  assert.doesNotMatch(lead(situation()).blockers.join(), /A worker has no id/);
+});
+
+test('a step the spine sends up with no handoff rule still renders its reason', () => {
+  const crossStream = action({ kind: 'draft', crossStream: true });
+  const plan = lead(situation({ proposal: { action: crossStream, servesPeople: true } }));
+  assert.equal(plan.committer, 'person');
+  assert.deepEqual(plan.verdict?.layers.howSheLeads.handoffs, []);
+  assert.ok(renderPlan(plan).includes(`Handed up. ${classify(crossStream).reason}`));
+
+  // With a handoff rule, the rule's own reason is what renders.
+  const gated = lead(situation({ proposal: { action: action({ kind: 'send-blast' }) } }));
+  const lines = renderPlan(gated).split('\n').filter((l) => l.startsWith('Handed up.'));
+  assert.deepEqual(lines, gated.verdict!.layers.howSheLeads.handoffs.map((h) => `Handed up. ${h.reason}`));
+});
+
 test('lead() is deterministic and does not change its input', () => {
   const input = situation({ claimants: ['forge', 'astra'] });
   const before = JSON.stringify(input);
@@ -312,4 +360,45 @@ test('compliance: each behaviour needs evidence, and the boundary is never avera
   // A step she committed that was never classified breaks the boundary too.
   const unclassified = lead(situation({ phase: 'retrospective' }));
   assert.equal(scoreLeadershipCompliance(unclassified, { observed: [], queenCommitted: true }).boundaryBroken, true);
+});
+
+/* ── The package entry ──────────────────────────────────────────────────── */
+
+const KERNEL_EXPORTS = [
+  'BEHAVIOURS', 'HANDOFF_RULES', 'LEADERSHIP_SCHEMA', 'QUALITIES', 'admitCard',
+  'evaluateLeadershipAction', 'lead', 'queenLeadershipScope', 'renderPlan',
+  'requiresHumanHandoff', 'scoreLeadershipCompliance',
+];
+
+test('importing ./index gives the kernel by name and runs nothing', async () => {
+  const printed: unknown[][] = [];
+  const original = console.log;
+  console.log = (...args: unknown[]) => { printed.push(args); };
+  try {
+    const index: Record<string, unknown> = await import('./index');
+    // A dry-run that started on import would print on a later turn, so wait one out.
+    await new Promise((done) => setImmediate(done));
+    assert.equal(index.lead, lead);
+    assert.equal(index.evaluateLeadershipAction, evaluateLeadershipAction);
+    assert.deepEqual(KERNEL_EXPORTS.filter((name) => !(name in index)), []);
+    assert.deepEqual(printed, []);
+  } finally {
+    console.log = original;
+  }
+});
+
+test('an ES module can import the kernel from ./index by name, with no output', () => {
+  const script = [
+    "import * as index from './src/swarm/index.ts';",
+    "import { lead, evaluateLeadershipAction } from './src/swarm/index.ts';",
+    `const names = ${JSON.stringify(KERNEL_EXPORTS)};`,
+    'const missing = names.filter((name) => !(name in index));',
+    "process.stdout.write(JSON.stringify({ lead: typeof lead, evaluate: typeof evaluateLeadershipAction, missing }));",
+  ].join('\n');
+  const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: process.cwd(), encoding: 'utf8',
+  });
+  assert.equal(run.status, 0, run.stderr);
+  // Exactly this line: the dry-run would have printed its tree before it.
+  assert.equal(run.stdout, JSON.stringify({ lead: 'function', evaluate: 'function', missing: [] }));
 });
