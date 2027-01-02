@@ -451,7 +451,7 @@ describe('multi-harness surplus-harvesting router', () => {
       hoursToReset: 10,
     };
     assert.deepEqual(extractWindowFamilies(cursorClaude), ['anthropic']);
-    assert.equal(normalizeModelFamily('cursor/composer-1'), 'cursor');
+    assert.equal(normalizeModelFamily('cursor/composer-1'), 'composer');
 
     // 1. Missing maker identity on verify MUST fail closed
     const missingMaker = selectSurplusHarness(createDefaultHarnessCatalog(), {
@@ -1026,5 +1026,101 @@ describe('cross-harness guardrail regressions (PR #70)', () => {
     assert.equal(zeroUnitExhausted.ok, true);
     assert.equal(zeroUnitExhausted.fundingSource, 'startup-credit');
     assert.equal(zeroUnitExhausted.estimatedCostMicroUsd, 2_000_000);
+  });
+
+  it('9. rejects unresolved model IDs before harness fallback on both maker and checker sides', () => {
+    // Maker side: makerHarness='antigravity' + makerModel='google-vertex-ai/unknown-model' MUST fail closed
+    const claudeChecker: HarnessQuotaWindow[] = [
+      {
+        id: 'claude-checker',
+        harness: 'claude',
+        modelId: 'claude-sonnet-4-6',
+        usedPct: 20,
+        hoursToReset: 12,
+      },
+    ];
+    const makerFallbackBlocked = selectSurplusHarness(claudeChecker, {
+      tier: 'verify',
+      profile: 'coding',
+      dataClass: 1,
+      makerHarness: 'antigravity',
+      makerModel: 'google-vertex-ai/unknown-model',
+    });
+    assert.equal(makerFallbackBlocked.ok, false);
+    if (!makerFallbackBlocked.ok) {
+      assert.equal(makerFallbackBlocked.refusalCode, 'MISSING_MAKER_IDENTITY');
+      assert.equal(makerFallbackBlocked.escalation, 'human-gate');
+    }
+
+    // Checker side: harness='antigravity' + modelId='google-vertex-ai/unknown-model' MUST fail closed
+    const antigravityUnknownChecker: HarnessQuotaWindow[] = [
+      {
+        id: 'antigravity-vertex-unknown',
+        harness: 'antigravity',
+        modelId: 'google-vertex-ai/unknown-model',
+        usedPct: 15,
+        hoursToReset: 12,
+      },
+    ];
+    assert.deepEqual(extractWindowFamilies(antigravityUnknownChecker[0]), []);
+    const checkerFallbackBlocked = selectSurplusHarness(antigravityUnknownChecker, {
+      tier: 'verify',
+      profile: 'coding',
+      dataClass: 1,
+      makerFamily: 'anthropic',
+    });
+    assert.equal(checkerFallbackBlocked.ok, false);
+    if (!checkerFallbackBlocked.ok) {
+      assert.equal(checkerFallbackBlocked.refusalCode, 'NO_INDEPENDENT_CHECKER');
+      assert.equal(checkerFallbackBlocked.escalation, 'human-gate');
+      assert.equal(checkerFallbackBlocked.skipped[0].code, 'UNRESOLVED_CHECKER_FAMILY');
+    }
+  });
+
+  it('10. retains resolved composer family after stripping cursor host token (independent of codex, blocked against composer)', () => {
+    const composerWindow: HarnessQuotaWindow = {
+      id: 'cursor-composer-1',
+      harness: 'cursor',
+      modelId: 'cursor/composer-1',
+      usedPct: 25,
+      hoursToReset: 18,
+    };
+    assert.equal(normalizeModelFamily('cursor/composer-1'), 'composer');
+    assert.deepEqual(extractWindowFamilies(composerWindow), ['composer']);
+
+    // Accepted as independent checker for makerHarness='codex' (openai != composer)
+    const independentOfCodex = selectSurplusHarness([composerWindow], {
+      tier: 'verify',
+      profile: 'coding',
+      dataClass: 1,
+      makerHarness: 'codex',
+    });
+    assert.equal(independentOfCodex.ok, true);
+    if (independentOfCodex.ok) {
+      assert.equal(independentOfCodex.selected.id, 'cursor-composer-1');
+      assert.equal(independentOfCodex.canonicalFamily, 'composer');
+      assert.equal(independentOfCodex.makerFamily, 'openai');
+      assert.equal(independentOfCodex.makerCheckerVerified, true);
+    }
+
+    // Rejected when maker is cursor/composer-1 or makerFamily='composer' (composer == composer)
+    for (const sameComposerMaker of [
+      { makerModel: 'cursor/composer-1' },
+      { makerModel: 'cursor/composer-2' },
+      { makerFamily: 'composer' },
+    ]) {
+      const blocked = selectSurplusHarness([composerWindow], {
+        tier: 'verify',
+        profile: 'coding',
+        dataClass: 1,
+        ...sameComposerMaker,
+      });
+      assert.equal(blocked.ok, false, `Expected same-family block for ${JSON.stringify(sameComposerMaker)}`);
+      if (!blocked.ok) {
+        assert.equal(blocked.refusalCode, 'NO_INDEPENDENT_CHECKER');
+        assert.equal(blocked.escalation, 'human-gate');
+        assert.equal(blocked.skipped[0].code, 'MAKER_CHECKER_CONFLICT');
+      }
+    }
   });
 });

@@ -221,7 +221,7 @@ const FAMILY_ALIASES: Readonly<Record<string, string>> = {
   'x-ai': 'xai',
   grok: 'xai',
   clef: 'cloudflare',
-  composer: 'cursor',
+  composer: 'composer',
 };
 
 function familyFromTokenPrefix(token: string): string | null {
@@ -240,7 +240,7 @@ function familyFromTokenPrefix(token: string): string | null {
   if (/^glm(?:[-_.]|$)/.test(token)) return 'zai';
   if (/^grok(?:[-_.]|$)/.test(token)) return 'xai';
   if (/^clef(?:[-_.]|$)/.test(token)) return 'cloudflare';
-  if (/^composer(?:[-_.]|$)/.test(token)) return 'cursor';
+  if (/^composer(?:[-_.]|$)/.test(token)) return 'composer';
   return null;
 }
 
@@ -262,7 +262,7 @@ function matchCanonicalToken(token: string): string | null {
  *   - `claude-fable-4-7` -> `anthropic`
  *   - `cursor/claude-sonnet-4-6` -> `anthropic`
  *   - `cursor/anthropic.claude-sonnet-4-6` -> `anthropic`
- *   - `cursor/composer-1` -> `cursor`
+ *   - `cursor/composer-1` -> `composer`
  *   - `vercel/openai/gpt-5.4` -> `openai`
  *   - `codex` -> `openai`
  *   - `antigravity` / `gemini-4-neon` -> `google`
@@ -304,11 +304,20 @@ export function normalizeModelFamily(identifier: string): string {
  * Extract all canonical underlying model families represented by a quota window so
  * gateway or IDE wrappers (`cursor/claude-sonnet-4-6`, `cursor/anthropic.claude-sonnet-4-6`,
  * `vercel/openai/gpt-5`) cannot bypass Maker != Checker.
- * Returns `[]` when no underlying model family can be resolved.
+ *
+ * Fail-closed invariant: when a non-empty `modelId` is supplied and cannot be resolved
+ * to a canonical underlying model family (e.g. `google-vertex-ai/unknown-model` on
+ * `harness: 'antigravity'`), returns `[]` immediately without falling back to harness
+ * family inference.
  */
 export function extractWindowFamilies(window: Pick<HarnessQuotaWindow, 'modelId' | 'harness' | 'family'>): string[] {
+  const hasExplicitModelId = typeof window.modelId === 'string' && window.modelId.trim().length > 0;
+  const fromModel = hasExplicitModelId ? normalizeModelFamily(window.modelId) : '';
+  if (hasExplicitModelId && !fromModel) {
+    return [];
+  }
+
   const found = new Set<string>();
-  const fromModel = normalizeModelFamily(window.modelId);
   if (fromModel) found.add(fromModel);
 
   if (window.family) {
@@ -686,26 +695,44 @@ export function selectSurplusHarness(
   const resolvedPolicy = resolvePolicy(policy);
 
   // Resolve maker canonical family set for Maker != Checker enforcement.
+  // Raw host/wrapper tokens are stripped inside normalizeModelFamily BEFORE matching,
+  // so every non-empty return value is a retained canonical underlying model family.
+  // On `verify`, an explicit unresolvable makerModel or makerFamily fails closed
+  // immediately — never falling back to makerHarness inference.
   const makerFamilies = new Set<string>();
+  if (request.tier === 'verify') {
+    if (
+      typeof request.makerModel === 'string' &&
+      request.makerModel.trim().length > 0 &&
+      !normalizeModelFamily(request.makerModel)
+    ) {
+      return fail(
+        'MISSING_MAKER_IDENTITY',
+        `Verify tier received unresolvable makerModel '${request.makerModel}'; refusing harness fallback to preserve Maker != Checker.`,
+        [],
+        'human-gate',
+      );
+    }
+    if (
+      typeof request.makerFamily === 'string' &&
+      request.makerFamily.trim().length > 0 &&
+      !normalizeModelFamily(request.makerFamily)
+    ) {
+      return fail(
+        'MISSING_MAKER_IDENTITY',
+        `Verify tier received unresolvable makerFamily '${request.makerFamily}'; failing closed to preserve Maker != Checker.`,
+        [],
+        'human-gate',
+      );
+    }
+  }
+
   const rawMakerInputs = [request.makerFamily, request.makerModel, request.makerHarness].filter(
     (v): v is string => typeof v === 'string' && v.trim().length > 0,
   );
-  if (
-    request.tier === 'verify' &&
-    typeof request.makerFamily === 'string' &&
-    request.makerFamily.trim().length > 0 &&
-    !normalizeModelFamily(request.makerFamily)
-  ) {
-    return fail(
-      'MISSING_MAKER_IDENTITY',
-      `Verify tier received unresolvable makerFamily '${request.makerFamily}'; failing closed to preserve Maker != Checker.`,
-      [],
-      'human-gate',
-    );
-  }
   for (const input of rawMakerInputs) {
     const fam = normalizeModelFamily(input);
-    if (fam && !GENERIC_GATEWAY_TOKENS.has(fam)) {
+    if (fam) {
       makerFamilies.add(fam);
     }
   }
